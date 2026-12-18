@@ -1,0 +1,551 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0d141d;
+  color: #edf2f7;
+  font-family: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#app-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+#town-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+#town-canvas:active {
+  cursor: grabbing;
+}
+
+/* 3D 投影标注层 */
+#hud-markers-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.landmark-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 150, 0.45);
+  background: rgba(14, 21, 31, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.landmark-pin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 2px;
+  height: 6px;
+  transform: translateX(-50%);
+  background: rgba(246, 196, 83, 0.75);
+}
+
+.landmark-pin:hover,
+.landmark-pin.is-selected {
+  border-color: #f6c453;
+  background: rgba(24, 36, 52, 0.94);
+  box-shadow: 0 0 16px rgba(246, 196, 83, 0.35);
+}
+
+.pin-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #d89b32;
+  color: #10161e;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.cat-park .pin-code {
+  background: #38a189;
+  color: #081c18;
+}
+
+.cat-civic .pin-code,
+.cat-transport .pin-code {
+  background: #48a0dc;
+  color: #091724;
+}
+
+.cat-education .pin-code {
+  background: #e27848;
+  color: #1f0e06;
+}
+
+.cat-mountain .pin-code {
+  background: #6da35c;
+  color: #0d1c09;
+}
+
+.road-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(12, 19, 28, 0.62);
+  border: 1px solid rgba(175, 205, 235, 0.24);
+  color: rgba(226, 236, 246, 0.92);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* HUD 容器 */
+#hud-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.glass-panel {
+  background: rgba(12, 19, 29, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+}
+
+/* 顶部栏 */
+.hud-topbar {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+.brand-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.brand-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: #9fb2c7;
+  white-space: nowrap;
+}
+
+.mode-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(72, 180, 235, 0.18);
+  border: 1px solid rgba(72, 180, 235, 0.4);
+  color: #7cd4ff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.mode-badge.is-roam {
+  background: rgba(246, 180, 72, 0.22);
+  border-color: rgba(246, 180, 72, 0.55);
+  color: #ffd37d;
+}
+
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hud-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd7e6;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.hud-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.hud-btn.is-active {
+  background: rgba(232, 174, 68, 0.22);
+  border-color: rgba(246, 196, 83, 0.58);
+  color: #ffe299;
+}
+
+.hud-btn-toggle.is-active {
+  background: rgba(72, 182, 232, 0.2);
+  border-color: rgba(92, 200, 250, 0.5);
+  color: #9be2ff;
+}
+
+/* 右上导航簇：指南针 + 迷你地图 + 快捷缩放 */
+.hud-nav-cluster {
+  position: absolute;
+  top: 82px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.minimap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+.minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.minimap-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b7c8da;
+  letter-spacing: 0.04em;
+}
+
+.compass-box {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(10, 16, 24, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.compass-dial {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+.compass-n {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  color: #ff6e5a;
+  line-height: 1;
+}
+
+.compass-needle-n {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-bottom: 8px solid #ff6e5a;
+}
+
+.compass-needle-s {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-top: 8px solid #7d92a8;
+}
+
+#minimap-canvas {
+  display: block;
+  width: 188px;
+  height: 188px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 165, 210, 0.24);
+  cursor: crosshair;
+}
+
+.nav-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.nav-actions .hud-btn {
+  padding: 5px 4px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+
+.nav-actions .hud-btn-wide {
+  grid-column: span 4;
+}
+
+/* 右侧地标详情浮卡 */
+.landmark-card {
+  position: absolute;
+  top: 414px;
+  right: 16px;
+  width: 268px;
+  max-height: calc(100vh - 486px);
+  overflow-y: auto;
+  padding: 13px 14px;
+  border-radius: 12px;
+  pointer-events: auto;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.landmark-card.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(12px);
+}
+
+.lm-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.lm-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lm-code-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #d89b32;
+  color: #10161e;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lm-cat-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+  font-size: 10px;
+}
+
+.lm-close-btn {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lm-close-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.lm-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  margin-bottom: 6px;
+}
+
+.lm-card-summary {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #c7d4e2;
+  margin-bottom: 10px;
+}
+
+.lm-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lm-coords-text {
+  font-size: 11px;
+  color: #8ea3b8;
+}
+
+.lm-focus-btn {
+  background: rgba(232, 174, 68, 0.22);
+  border: 1px solid rgba(246, 196, 83, 0.5);
+  color: #ffe299;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lm-focus-btn:hover {
+  background: rgba(232, 174, 68, 0.36);
+}
+
+/* 底部导览栏 */
+.hud-bottombar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  pointer-events: auto;
+}
+
+.preset-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d6e1ec;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.preset-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.preset-btn.is-active {
+  background: linear-gradient(135deg, rgba(226, 165, 58, 0.32), rgba(196, 118, 38, 0.28));
+  border-color: rgba(246, 196, 83, 0.72);
+  color: #ffe8ad;
+}
+
+/* 左下角交互提示 */
+.hud-controls-hint {
+  position: absolute;
+  left: 16px;
+  bottom: 66px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #9cb0c5;
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .hud-controls-hint {
+    display: none;
+  }
+}
