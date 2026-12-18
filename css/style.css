@@ -49,13 +49,14 @@ body {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px 4px 5px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 224, 150, 0.45);
-  background: rgba(14, 21, 31, 0.78);
+  border: 1px solid rgba(255, 224, 150, 0.5);
+  background: rgba(14, 21, 31, 0.84);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   color: #f8fafc;
@@ -65,7 +66,7 @@ body {
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
   transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -126,15 +127,18 @@ body {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 1;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(12, 19, 28, 0.62);
-  border: 1px solid rgba(175, 205, 235, 0.24);
-  color: rgba(226, 236, 246, 0.92);
+  background: rgba(12, 19, 28, 0.72);
+  border: 1px solid rgba(175, 205, 235, 0.28);
+  color: rgba(232, 240, 248, 0.94);
   font-size: 11px;
+  font-weight: 500;
   letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 }
@@ -544,8 +548,95 @@ body {
   pointer-events: none;
 }
 
+@media (max-height: 640px) and (min-width: 961px) {
+  .landmark-card {
+    top: 82px;
+    left: 16px;
+    right: auto;
+    max-height: calc(100vh - 160px);
+  }
+}
+
 @media (max-width: 960px) {
+  .hud-topbar {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .brand-title {
+    font-size: 13px;
+    white-space: normal;
+  }
+
+  .brand-sub {
+    flex-wrap: wrap;
+    gap: 6px;
+    white-space: normal;
+    font-size: 10px;
+  }
+
+  .topbar-controls {
+    gap: 6px;
+    justify-content: flex-start;
+  }
+
+  .hud-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .hud-nav-cluster {
+    top: auto;
+    bottom: 66px;
+    right: 10px;
+  }
+
+  .minimap-card {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  #minimap-canvas {
+    width: 148px;
+    height: 148px;
+  }
+
+  .landmark-card {
+    top: auto;
+    bottom: 66px;
+    left: 10px;
+    right: auto;
+    width: min(268px, calc(100vw - 196px));
+    max-height: 45vh;
+  }
+
+  .hud-bottombar {
+    bottom: 10px;
+    max-width: calc(100vw - 20px);
+    padding: 5px 6px;
+  }
+
+  .preset-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
   .hud-controls-hint {
     display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .minimap-card {
+    display: none;
+  }
+
+  .landmark-card {
+    width: calc(100vw - 20px);
   }
 }

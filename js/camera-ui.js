@@ -13,18 +13,19 @@
   };
 
   var ROAD_LABEL_SPOTS = [
-    { id: 'yanjiang', name: '沿江路', x: -340, z: -830 },
-    { id: 'mianhu_bridge', name: '棉湖大桥', x: -740, z: -692, yOff: 14 },
-    { id: 'jiefang', name: '解放路（骑楼老街）', x: -280, z: -336 },
-    { id: 'datie', name: '打铁街', x: -155, z: -395 },
-    { id: 'nanmen', name: '南门大街', x: -15, z: -120 },
-    { id: 'xingdao', name: '兴道街', x: 142, z: 285 },
-    { id: 'daojiang', name: '道江路', x: 430, z: 47 },
-    { id: 'huxi', name: '湖西路', x: 255, z: 165 },
-    { id: 'hudong', name: '湖东路', x: 615, z: 315 },
-    { id: 'mianhu_ave', name: '棉湖大道', x: 255, z: 530 },
-    { id: 'yingbin', name: '迎宾路', x: -820, z: 445 },
-    { id: 'xinghua', name: '兴华路', x: 960, z: 350 }
+    { id: 'yanjiang', name: '沿江路', x: 21, z: -151 },
+    { id: 'mianhu_bridge', name: '棉湖大桥', x: -263, z: -49, yOff: 18 },
+    { id: 'jiefang', name: '解放路（骑楼老街）', x: 298, z: -374 },
+    { id: 'datie', name: '打铁街', x: 372, z: -315 },
+    { id: 'nanmen', name: '南门大街', x: 254, z: -45 },
+    { id: 'hubin_w', name: '湖滨西路', x: 318, z: 235 },
+    { id: 'daojiang_w', name: '道江西路', x: 555, z: 480 },
+    { id: 'daojiang_e', name: '道江东路', x: 1320, z: -195 },
+    { id: 'xinghua', name: '兴华路', x: 878, z: 750 },
+    { id: 'yingbin', name: '迎宾路', x: 0, z: 775 },
+    { id: 'mianhu_ave', name: '棉湖大道', x: 414, z: 1372 },
+    { id: 'jingmian', name: '京棉公路', x: 1605, z: 494 },
+    { id: 'fengjiang', name: '凤江大道', x: -362, z: -480 }
   ];
 
   function init(deps) {
@@ -109,11 +110,11 @@
     var phi = 0.98;
     var desiredPhi = 0.98;
 
-    var roamPos = new THREE.Vector3(-430, 8, -348);
-    var roamYaw = -1.45;
-    var desiredYaw = -1.45;
-    var roamPitch = -0.05;
-    var desiredPitch = -0.05;
+    var roamPos = new THREE.Vector3(150.0, 3.2, -328.0);
+    var roamYaw = Math.atan2(-(260.0 - 150.0), -(-363.5 - (-328.0)));
+    var desiredYaw = roamYaw;
+    var roamPitch = Math.atan2(3.8 - 3.2, Math.hypot(260.0 - 150.0, -363.5 - (-328.0)));
+    var desiredPitch = roamPitch;
 
     var flyAnim = null;
     var landmarkPins = [];
@@ -121,7 +122,9 @@
     var _projVec = new THREE.Vector3();
     var _fwdVec = new THREE.Vector3();
     var mapSize = 188;
-    var mapExtent = 1850; // 覆盖 [-1850, +1850] 核心及外围路网
+    var mapCenterX = 200;
+    var mapCenterZ = 250;
+    var mapHalfSpan = 2100; // 覆盖 X∈[-1900, 2300], Z∈[-1850, 2350]
     var staticMapCanvas = null;
 
     function syncOrbitSphericalFromCamera(pos, tgt) {
@@ -130,7 +133,7 @@
       var dx = pos.x - tgt.x;
       var dy = pos.y - tgt.y;
       var dz = pos.z - tgt.z;
-      var d = Math.max(25, Math.min(3200, Math.hypot(dx, dy, dz)));
+      var d = Math.max(25, Math.min(3600, Math.hypot(dx, dy, dz)));
       distance = d;
       desiredDistance = d;
       theta = Math.atan2(dx, dz);
@@ -139,17 +142,99 @@
       desiredPhi = phi;
     }
 
-    function getFloorSurfaceY(x, z) {
-      var y = Geo.getGroundHeight(x, z);
-      if (Geo.getRiverDistance(x, z) <= Geo.RIVER_HALF_WIDTH + 4) {
+    function buildFootbridgePoly(pts, pad) {
+      if (!pts || pts.length < 2) return null;
+      var minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      var cumDist = [0];
+      var total = 0;
+      for (var i = 0; i < pts.length; i++) {
+        var px = pts[i][0], pz = pts[i][1];
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+        if (i > 0) {
+          total += Math.hypot(px - pts[i - 1][0], pz - pts[i - 1][1]);
+          cumDist.push(total);
+        }
+      }
+      return {
+        pts: pts,
+        aabb: [minX - pad, minZ - pad, maxX + pad, maxZ + pad],
+        cumDist: cumDist,
+        totalDist: total
+      };
+    }
+
+    function closestOnFootbridge(x, z, fb) {
+      if (!fb) return null;
+      var ab = fb.aabb;
+      if (x < ab[0] || x > ab[2] || z < ab[1] || z > ab[3]) return null;
+      var pts = fb.pts;
+      var bestDist = Infinity;
+      var bestSegIdx = 0;
+      var bestT = 0;
+      for (var i = 0; i < pts.length - 1; i++) {
+        var r = Geo.pointToSegment(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+        if (r.dist < bestDist) {
+          bestDist = r.dist;
+          bestSegIdx = i;
+          bestT = r.t;
+        }
+      }
+      var segStart = fb.cumDist[bestSegIdx];
+      var segEnd = fb.cumDist[bestSegIdx + 1];
+      var u = fb.totalDist > 0 ? (segStart + bestT * (segEnd - segStart)) / fb.totalDist : 0;
+      return { dist: bestDist, u: u };
+    }
+
+    var bridgeRoads = [];
+    for (var bri = 0; bri < Geo.ROADS.length; bri++) {
+      var brItem = Geo.ROADS[bri];
+      if (brItem && brItem.isBridge && !brItem.isFootbridge) {
+        bridgeRoads.push(brItem);
+      }
+    }
+    var northFootbridge = Geo.YUNHU ? buildFootbridgePoly(Geo.YUNHU.northBridge, 5) : null;
+    var nineTurnFootbridge = Geo.YUNHU ? buildFootbridgePoly(Geo.YUNHU.nineTurnBridge, 5) : null;
+
+    function getFloorSurfaceY(x, z, refY) {
+      var baseGroundY = Geo.getGroundHeight(x, z);
+      var y = baseGroundY;
+      var riverInfo = Geo.getRiverInfo(x, z);
+      if (riverInfo.inside || riverInfo.dist <= 6) {
         y = Math.max(y, Geo.RIVER_WATER_Y);
       }
       if (Geo.isInYunhu(x, z, 2)) {
         y = Math.max(y, Geo.YUNHU.waterY);
       }
-      if (Geo.getLiyugouDistance(x, z) <= Geo.LIYUGOU_HALF_WIDTH + 2) {
-        y = Math.max(y, Geo.LIYUGOU_WATER_Y);
+      if (Geo.getCanalDistance(x, z) <= Geo.CANAL_HALF_WIDTH + 2) {
+        y = Math.max(y, Geo.CANAL_WATER_Y);
       }
+
+      var curY = refY != null ? refY : roamPos.y;
+      for (var bi = 0; bi < bridgeRoads.length; bi++) {
+        var r = bridgeRoads[bi];
+        if (r._aabb && (x < r._aabb[0] || x > r._aabb[2] || z < r._aabb[1] || z > r._aabb[3])) continue;
+        var res = Geo.closestOnPolyline(x, z, r.points);
+        if (res.dist <= r.width * 0.5 + 0.8) {
+          var deckY = Geo.getBridgeDeckY(r, res.segIdx, res.t);
+          if ((!r.portalAtStart && !r.portalAtEnd) || curY >= deckY - 3.6 || (deckY - baseGroundY) < 3.6) {
+            y = Math.max(y, deckY);
+          }
+        }
+      }
+
+      var nbRes = closestOnFootbridge(x, z, northFootbridge);
+      if (nbRes && nbRes.dist <= 2.2) {
+        y = Math.max(y, 1.08 + 0.72 * Math.sin(nbRes.u * Math.PI) + 0.14 * Math.abs(Math.sin(nbRes.u * Math.PI * 5)));
+      }
+
+      var ntRes = closestOnFootbridge(x, z, nineTurnFootbridge);
+      if (ntRes && ntRes.dist <= 2.0) {
+        y = Math.max(y, 1.12 + 0.28 * Math.sin(ntRes.u * Math.PI));
+      }
+
       return y;
     }
 
@@ -158,7 +243,7 @@
       var x = orbitTarget.x + distance * sinPhi * Math.sin(theta);
       var y = orbitTarget.y + distance * Math.cos(phi);
       var z = orbitTarget.z + distance * sinPhi * Math.cos(theta);
-      var minGroundY = getFloorSurfaceY(x, z) + 1.8;
+      var minGroundY = getFloorSurfaceY(x, z, y) + 1.8;
       if (y < minGroundY) y = minGroundY;
       camera.position.set(x, y, z);
       camera.lookAt(orbitTarget);
@@ -237,7 +322,7 @@
 
       pos.x = Geo.clamp(pos.x, -2800, 2800);
       pos.z = Geo.clamp(pos.z, -2800, 2800);
-      var minY = getFloorSurfaceY(pos.x, pos.z) + 2.0;
+      var minY = getFloorSurfaceY(pos.x, pos.z, pos.y) + 2.0;
       if (pos.y < minY) pos.y = minY;
       if (pos.y > 160) pos.y = 160;
     }
@@ -427,7 +512,7 @@
         else if (e.deltaMode === 2) delta *= 240;
 
         if (mode === 'orbit') {
-          desiredDistance = Geo.clamp(desiredDistance * Math.exp(delta * 0.0011), 25, 3200);
+          desiredDistance = Geo.clamp(desiredDistance * Math.exp(delta * 0.0011), 25, 3600);
         } else {
           // 漫游模式下滚轮沿视线微移前后
           var cosP = Math.cos(roamPitch);
@@ -508,13 +593,13 @@
     if (btnZoomIn) {
       btnZoomIn.addEventListener('click', function () {
         flyAnim = null;
-        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 0.76, 25, 3200);
+        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 0.76, 25, 3600);
       });
     }
     if (btnZoomOut) {
       btnZoomOut.addEventListener('click', function () {
         flyAnim = null;
-        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 1.32, 25, 3200);
+        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 1.32, 25, 3600);
       });
     }
     if (btnReset) {
@@ -702,10 +787,13 @@
       var placedPinRects = [];
       for (var vi = 0; vi < visiblePins.length; vi++) {
         var vp = visiblePins[vi];
+        var shortTitle = vp.item.lm.name.split('（')[0];
+        var estPinW = Math.max(124, Math.min(240, 48 + shortTitle.length * 12));
         var pinOverlap = false;
         if (!vp.isSelected) {
           for (var pi = 0; pi < placedPinRects.length; pi++) {
-            if (Math.abs(vp.sx - placedPinRects[pi][0]) < 130 && Math.abs(vp.sy - placedPinRects[pi][1]) < 28) {
+            var minSepX = (estPinW + placedPinRects[pi][2]) * 0.5 + 8;
+            if (Math.abs(vp.sx - placedPinRects[pi][0]) < minSepX && Math.abs(vp.sy - placedPinRects[pi][1]) < 30) {
               pinOverlap = true;
               break;
             }
@@ -715,12 +803,12 @@
           vp.item.el.style.display = 'none';
           continue;
         }
-        placedPinRects.push([vp.sx, vp.sy]);
+        placedPinRects.push([vp.sx, vp.sy - 14, estPinW]);
         vp.item.el.style.display = 'inline-flex';
         vp.item.el.style.transform = 'translate3d(' + vp.sx.toFixed(1) + 'px,' + vp.sy.toFixed(1) + 'px,0) translate(-50%,-100%)';
       }
 
-      // 路网标签（带屏幕间距防重叠）
+      // 路网标签（同时避让已放置的地标浮标与路网标签）
       var placedRects = [];
       for (var j = 0; j < roadBadges.length; j++) {
         var rb = roadBadges[j];
@@ -744,11 +832,21 @@
           rb.el.style.display = 'none';
           continue;
         }
+        var estBadgeW = Math.max(76, 20 + rb.spot.name.length * 11);
         var overlap = false;
-        for (var p = 0; p < placedRects.length; p++) {
-          if (Math.abs(rx - placedRects[p][0]) < 92 && Math.abs(ry - placedRects[p][1]) < 32) {
+        for (var pi2 = 0; pi2 < placedPinRects.length; pi2++) {
+          var pinSepX = (estBadgeW + placedPinRects[pi2][2]) * 0.5 + 6;
+          if (Math.abs(rx - placedPinRects[pi2][0]) < pinSepX && Math.abs(ry - placedPinRects[pi2][1]) < 28) {
             overlap = true;
             break;
+          }
+        }
+        if (!overlap) {
+          for (var p = 0; p < placedRects.length; p++) {
+            if (Math.abs(rx - placedRects[p][0]) < 96 && Math.abs(ry - placedRects[p][1]) < 32) {
+              overlap = true;
+              break;
+            }
           }
         }
         if (overlap) {
@@ -767,9 +865,31 @@
     // -------------------------------------------------------------------------
     function worldToMap(wx, wz) {
       return [
-        ((wx + mapExtent) / (mapExtent * 2)) * mapSize,
-        ((wz + mapExtent) / (mapExtent * 2)) * mapSize
+        ((wx - mapCenterX) / (mapHalfSpan * 2) + 0.5) * mapSize,
+        ((wz - mapCenterZ) / (mapHalfSpan * 2) + 0.5) * mapSize
       ];
+    }
+
+    function drawMapPolygon(ctx, pts) {
+      if (!pts || pts.length < 3) return;
+      ctx.beginPath();
+      for (var i = 0; i < pts.length; i++) {
+        var mp = worldToMap(pts[i][0], pts[i][1]);
+        if (i === 0) ctx.moveTo(mp[0], mp[1]);
+        else ctx.lineTo(mp[0], mp[1]);
+      }
+      ctx.closePath();
+    }
+
+    function drawMapPolyline(ctx, pts) {
+      if (!pts || pts.length < 2) return;
+      ctx.beginPath();
+      for (var i = 0; i < pts.length; i++) {
+        var mp = worldToMap(pts[i][0], pts[i][1]);
+        if (i === 0) ctx.moveTo(mp[0], mp[1]);
+        else ctx.lineTo(mp[0], mp[1]);
+      }
+      ctx.stroke();
     }
 
     function ensureStaticMinimap() {
@@ -784,84 +904,140 @@
       ctx.fillStyle = '#0e1722';
       ctx.fillRect(0, 0, mapSize, mapSize);
 
-      // 网格
-      ctx.strokeStyle = 'rgba(130, 170, 210, 0.08)';
+      // 统一世界坐标网格（与 worldToMap 同中心与跨度）
+      var minX = mapCenterX - mapHalfSpan;
+      var maxX = mapCenterX + mapHalfSpan;
+      var minZ = mapCenterZ - mapHalfSpan;
+      var maxZ = mapCenterZ + mapHalfSpan;
+      ctx.strokeStyle = 'rgba(130, 170, 210, 0.09)';
       ctx.lineWidth = 0.7;
-      for (var g = -1500; g <= 1500; g += 500) {
-        var p0 = worldToMap(g, -mapExtent);
-        var p1 = worldToMap(g, mapExtent);
+      for (var gx = -1500; gx <= 2000; gx += 500) {
+        var p0 = worldToMap(gx, minZ);
+        var p1 = worldToMap(gx, maxZ);
         ctx.beginPath();
         ctx.moveTo(p0[0], p0[1]);
         ctx.lineTo(p1[0], p1[1]);
         ctx.stroke();
-
-        var q0 = worldToMap(-mapExtent, g);
-        var q1 = worldToMap(mapExtent, g);
+      }
+      for (var gz = -1500; gz <= 2000; gz += 500) {
+        var q0 = worldToMap(minX, gz);
+        var q1 = worldToMap(maxX, gz);
         ctx.beginPath();
         ctx.moveTo(q0[0], q0[1]);
         ctx.lineTo(q1[0], q1[1]);
         ctx.stroke();
       }
 
-      // 榕江南河
-      ctx.strokeStyle = '#246b82';
-      ctx.lineWidth = (Geo.RIVER_HALF_WIDTH * 2 / (mapExtent * 2)) * mapSize;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (var r = 0; r < Geo.RIVER_CURVE_POINTS.length; r++) {
-        var rp = worldToMap(Geo.RIVER_CURVE_POINTS[r][0], Geo.RIVER_CURVE_POINTS[r][1]);
-        if (r === 0) ctx.moveTo(rp[0], rp[1]);
-        else ctx.lineTo(rp[0], rp[1]);
-      }
-      ctx.stroke();
-
-      // 鲤鱼沟
-      ctx.strokeStyle = '#215d72';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      for (var lc = 0; lc < Geo.LIYUGOU_POINTS.length; lc++) {
-        var lp = worldToMap(Geo.LIYUGOU_POINTS[lc][0], Geo.LIYUGOU_POINTS[lc][1]);
-        if (lc === 0) ctx.moveTo(lp[0], lp[1]);
-        else ctx.lineTo(lp[0], lp[1]);
-      }
-      ctx.stroke();
-
-      // 云湖
-      ctx.fillStyle = '#2a859e';
-      ctx.beginPath();
-      for (var y = 0; y < Geo.YUNHU_POLY.length; y++) {
-        var yp = worldToMap(Geo.YUNHU_POLY[y][0], Geo.YUNHU_POLY[y][1]);
-        if (y === 0) ctx.moveTo(yp[0], yp[1]);
-        else ctx.lineTo(yp[0], yp[1]);
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      // 路网
-      for (var ri = 0; ri < Geo.ROADS.length; ri++) {
-        var rd = Geo.ROADS[ri];
-        ctx.strokeStyle = rd.isBridge ? '#f0b85b' : (rd.tier === 1 ? '#b8c7d9' : (rd.tier === 2 ? '#7b92a8' : '#a8845c'));
-        ctx.lineWidth = Math.max(0.9, (rd.width / (mapExtent * 2)) * mapSize * 1.45);
-        ctx.beginPath();
-        for (var k = 0; k < rd.points.length; k++) {
-          var mp = worldToMap(rd.points[k][0], rd.points[k][1]);
-          if (k === 0) ctx.moveTo(mp[0], mp[1]);
-          else ctx.lineTo(mp[0], mp[1]);
-        }
+      // OSM 土地利用区块（住宅区 / 学校 / 医院商业 / 公园绿地）
+      var landuses = Geo.LANDUSES || [];
+      var luStyles = {
+        residential: { fill: 'rgba(196, 172, 134, 0.14)', stroke: 'rgba(196, 172, 134, 0.24)' },
+        school: { fill: 'rgba(226, 120, 72, 0.22)', stroke: 'rgba(226, 120, 72, 0.42)' },
+        hospital: { fill: 'rgba(72, 160, 220, 0.22)', stroke: 'rgba(72, 160, 220, 0.42)' },
+        commercial: { fill: 'rgba(72, 160, 220, 0.20)', stroke: 'rgba(72, 160, 220, 0.36)' },
+        park: { fill: 'rgba(46, 146, 98, 0.34)', stroke: 'rgba(66, 182, 124, 0.46)' }
+      };
+      for (var lui = 0; lui < landuses.length; lui++) {
+        var lu = landuses[lui];
+        var lpts = lu.pts || lu.points;
+        if (!lpts || lpts.length < 3) continue;
+        var st = luStyles[lu.type] || luStyles.residential;
+        drawMapPolygon(ctx, lpts);
+        ctx.fillStyle = st.fill;
+        ctx.fill();
+        ctx.strokeStyle = st.stroke;
+        ctx.lineWidth = 0.6;
         ctx.stroke();
       }
 
-      // 地标点
+      // 榕江南河真实变宽水体多边形 (RIVER_POLY)
+      if (Geo.RIVER_POLY && Geo.RIVER_POLY.length >= 3) {
+        drawMapPolygon(ctx, Geo.RIVER_POLY);
+        ctx.fillStyle = '#1e5f78';
+        ctx.fill();
+        ctx.strokeStyle = '#2d7e9c';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+
+      // 双水夹城湖东溪流（南北分段，不穿云湖）
+      ctx.strokeStyle = '#256e87';
+      ctx.lineWidth = Math.max(1.3, ((Geo.CANAL_HALF_WIDTH * 2) / (mapHalfSpan * 2)) * mapSize);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (Geo.CANAL_SEGMENTS) {
+        if (Geo.CANAL_SEGMENTS.south) drawMapPolyline(ctx, Geo.CANAL_SEGMENTS.south);
+        if (Geo.CANAL_SEGMENTS.north) drawMapPolyline(ctx, Geo.CANAL_SEGMENTS.north);
+      }
+
+      // 云湖外轮廓 + 湖心岛 + 双古桥
+      if (Geo.YUNHU && Geo.YUNHU.outerPoly) {
+        drawMapPolygon(ctx, Geo.YUNHU.outerPoly);
+        ctx.fillStyle = '#2a89a3';
+        ctx.fill();
+        ctx.strokeStyle = '#3ea9c4';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+
+        if (Geo.YUNHU.islandPoly) {
+          drawMapPolygon(ctx, Geo.YUNHU.islandPoly);
+          ctx.fillStyle = '#3b8259';
+          ctx.fill();
+        }
+        if (Geo.YUNHU.northBridge) {
+          ctx.strokeStyle = '#f0c070';
+          ctx.lineWidth = 1.3;
+          drawMapPolyline(ctx, Geo.YUNHU.northBridge);
+        }
+        if (Geo.YUNHU.nineTurnBridge) {
+          ctx.strokeStyle = '#e66b52';
+          ctx.lineWidth = 1.2;
+          drawMapPolyline(ctx, Geo.YUNHU.nineTurnBridge);
+        }
+      }
+
+      // OSM 次级街巷网
+      var minorRoads = Geo.OSM_MINOR_ROADS || [];
+      ctx.strokeStyle = 'rgba(160, 180, 200, 0.22)';
+      ctx.lineWidth = 0.65;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (var mi = 0; mi < minorRoads.length; mi++) {
+        var mpts = minorRoads[mi].pts || minorRoads[mi].points;
+        if (mpts && mpts.length >= 2) {
+          drawMapPolyline(ctx, mpts);
+        }
+      }
+
+      // 分级主干路网与跨江/跨溪桥（先画普通道路，后画桥梁）
+      for (var pass = 0; pass < 2; pass++) {
+        for (var ri = 0; ri < Geo.ROADS.length; ri++) {
+          var rd = Geo.ROADS[ri];
+          if ((pass === 0 && rd.isBridge) || (pass === 1 && !rd.isBridge)) continue;
+          ctx.strokeStyle = rd.isBridge
+            ? '#f0b85b'
+            : (rd.tier === 1 ? '#c2d1e2' : (rd.tier === 2 ? '#8098ae' : '#c69862'));
+          ctx.lineWidth = Math.max(0.95, (rd.width / (mapHalfSpan * 2)) * mapSize * 1.55);
+          drawMapPolyline(ctx, rd.points);
+        }
+      }
+
+      // 地标点 (L1–L12) + 东南远景铁山方位标记 (P1)
       for (var li = 0; li < Geo.LANDMARKS.length; li++) {
         var lm = Geo.LANDMARKS[li];
         if (lm.category === 'mountain') continue;
         var lmp = worldToMap(lm.x, lm.z);
         ctx.fillStyle = '#f6c453';
         ctx.beginPath();
-        ctx.arc(lmp[0], lmp[1], 2.4, 0, Math.PI * 2);
+        ctx.arc(lmp[0], lmp[1], 2.3, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 16, 24, 0.85)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
       }
+      ctx.fillStyle = 'rgba(145, 205, 125, 0.88)';
+      ctx.font = '600 9px sans-serif';
+      ctx.fillText('▲铁山↘', mapSize - 38, mapSize - 6);
 
       return staticMapCanvas;
     }
@@ -873,13 +1049,13 @@
         var rect = elMinimap.getBoundingClientRect();
         var u = (e.clientX - rect.left) / rect.width;
         var v = (e.clientY - rect.top) / rect.height;
-        var wx = Geo.clamp((u * 2 - 1) * mapExtent, -2400, 2400);
-        var wz = Geo.clamp((v * 2 - 1) * mapExtent, -2400, 2400);
+        var wx = Geo.clamp(mapCenterX + (u * 2 - 1) * mapHalfSpan, -2400, 2400);
+        var wz = Geo.clamp(mapCenterZ + (v * 2 - 1) * mapHalfSpan, -2400, 2400);
         flyAnim = null;
         if (mode === 'orbit') {
           desiredTarget.set(wx, Geo.getGroundHeight(wx, wz), wz);
         } else {
-          roamPos.set(wx, getFloorSurfaceY(wx, wz) + 12, wz);
+          roamPos.set(wx, getFloorSurfaceY(wx, wz, roamPos.y) + 12, wz);
           resolveRoamCollisions(roamPos);
         }
       });
@@ -1037,7 +1213,7 @@
             roamPos.x += stepX;
             roamPos.z += stepZ;
             roamPos.y += stepY;
-            var minFloorY = getFloorSurfaceY(roamPos.x, roamPos.z) + 2.0;
+            var minFloorY = getFloorSurfaceY(roamPos.x, roamPos.z, roamPos.y) + 2.0;
             if (roamPos.y < minFloorY) roamPos.y = minFloorY;
             if (roamPos.y > 160) roamPos.y = 160;
             resolveRoamCollisions(roamPos);

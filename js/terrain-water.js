@@ -30,10 +30,14 @@
     embankCrest:    hexToLinearRgb(0x948e80),
     lakeBedDeep:    hexToLinearRgb(0x43544b),
     lakeBedShore:   hexToLinearRgb(0x637359),
-    parkLawn:       hexToLinearRgb(0x4e8a42),
-    parkLawnVar:    hexToLinearRgb(0x5c9649),
-    oldTownGround:  hexToLinearRgb(0x8e8676),
-    newTownGround:  hexToLinearRgb(0x84877d),
+    parkLawn:       hexToLinearRgb(0x4c8a40),
+    parkLawnVar:    hexToLinearRgb(0x5e994b),
+    oldTownGround:  hexToLinearRgb(0x7c7468),
+    oldTownDark:    hexToLinearRgb(0x6f685d),
+    newTownGround:  hexToLinearRgb(0x878a80),
+    fengjiangGround:hexToLinearRgb(0x828176),
+    schoolPlaza:    hexToLinearRgb(0x9c988c),
+    hospitalPlaza:  hexToLinearRgb(0x9ea4a0),
     canalBank:      hexToLinearRgb(0x5a6849),
     forestFoot:     hexToLinearRgb(0x497439),
     forestMid:      hexToLinearRgb(0x2f5a2b),
@@ -46,121 +50,155 @@
     paddyBund:      hexToLinearRgb(0x797254)
   };
 
+  var _colorTmp = [0, 0, 0];
+
   function computeTerrainColor(Geo, x, z, y, out) {
     var river = Geo.getRiverInfo(x, z);
-    var dRiver = river.dist;
     var side = river.side;
-    var uYunhu = Geo.getYunhuNormalizedRadius(x, z);
     var noise1 = 0.5 + 0.5 * Math.sin(x * 0.017 + z * 0.013);
     var noise2 = 0.5 + 0.5 * Math.cos(x * 0.031 - z * 0.027);
-    var tmp = [0, 0, 0];
 
-    // 1. 榕江南河河槽与堤坡
-    if (dRiver <= Geo.RIVER_HALF_WIDTH + 32) {
-      if (dRiver <= Geo.RIVER_HALF_WIDTH) {
-        var tBed = Geo.smoothstep(54, Geo.RIVER_HALF_WIDTH, dRiver);
-        lerp3(PAL.riverBedDeep, PAL.riverBedEdge, tBed, out);
-        return out;
-      }
-      if (dRiver <= Geo.RIVER_HALF_WIDTH + 10) {
-        var tRevet = Geo.smoothstep(Geo.RIVER_HALF_WIDTH, Geo.RIVER_HALF_WIDTH + 10, dRiver);
-        lerp3(PAL.embankStone, PAL.embankGrass, tRevet, out);
-        return out;
-      }
-      if (dRiver <= Geo.RIVER_HALF_WIDTH + 26) {
-        var tSlope = Geo.smoothstep(Geo.RIVER_HALF_WIDTH + 10, Geo.RIVER_HALF_WIDTH + 26, dRiver);
-        lerp3(PAL.embankGrass, side >= 0 ? PAL.embankCrest : PAL.embankGrass, tSlope, out);
-        return out;
-      }
-      lerp3(PAL.embankCrest, PAL.oldTownGround, Geo.smoothstep(Geo.RIVER_HALF_WIDTH + 26, Geo.RIVER_HALF_WIDTH + 32, dRiver), out);
+    // 1. 榕江南河河槽与堤坡（依据真实 RIVER_POLY 河岸有向距离）
+    if (river.inside) {
+      var dIn = -river.signedDist;
+      var tBed = Geo.smoothstep(0, 26, dIn);
+      lerp3(PAL.riverBedEdge, PAL.riverBedDeep, tBed, out);
       return out;
     }
 
-    // 2. 云湖湖底与日月双岛
-    if (uYunhu < 1.06) {
-      var isIsland = false;
-      for (var i = 0; i < Geo.YUNHU.islands.length; i++) {
-        var isl = Geo.YUNHU.islands[i];
-        var dIsl = Math.hypot((x - isl.x) / isl.rx, (z - isl.z) / isl.rz);
-        if (dIsl < 1.15 && y > Geo.YUNHU.waterY - 0.1) {
-          isIsland = true;
-          var tIsl = Geo.smoothstep(0.65, 1.15, dIsl);
+    var dOut = river.signedDist;
+    if (dOut <= 28) {
+      if (dOut <= 10) {
+        lerp3(PAL.embankStone, PAL.embankGrass, Geo.smoothstep(0, 10, dOut), out);
+        return out;
+      }
+      if (dOut <= 24) {
+        lerp3(PAL.embankGrass, side >= 0 ? PAL.embankCrest : PAL.embankGrass, Geo.smoothstep(10, 24, dOut), out);
+        return out;
+      }
+      var crestBase = side >= 0 ? PAL.embankCrest : PAL.embankGrass;
+      var landBase = side >= 0 ? PAL.oldTownGround : PAL.fengjiangGround;
+      lerp3(crestBase, landBase, Geo.smoothstep(24, 28, dOut), out);
+      return out;
+    }
+
+    // 2. 云湖湖底、湖心岛与云湖公园边界（依据真实 Geo.YUNHU 多边形）
+    var inYunhuBounds = x > 260 && x < 620 && z > 55 && z < 490;
+    if (inYunhuBounds) {
+      var inOuter = Geo.pointInPolygon(x, z, Geo.YUNHU.outerPoly);
+      if (inOuter) {
+        var inIsl = Geo.pointInPolygon(x, z, Geo.YUNHU.islandPoly);
+        if (inIsl) {
+          var dIsl = Geo.distanceToPolygon(x, z, Geo.YUNHU.islandPoly);
+          var tIsl = 1.0 - Geo.smoothstep(0, 6, dIsl);
           lerp3(PAL.parkLawnVar, PAL.embankStone, tIsl * 0.45, out);
-          break;
+          return out;
         }
+        var dEdge = Math.min(
+          Geo.distanceToPolygon(x, z, Geo.YUNHU.outerPoly),
+          Geo.distanceToPolygon(x, z, Geo.YUNHU.islandPoly)
+        );
+        lerp3(PAL.lakeBedShore, PAL.lakeBedDeep, Geo.smoothstep(0, 18, dEdge), out);
+        return out;
       }
-      if (!isIsland) {
-        var tLake = Geo.smoothstep(0.65, 1.05, uYunhu);
-        lerp3(PAL.lakeBedDeep, PAL.lakeBedShore, tLake, out);
-      }
-      return out;
-    }
-
-    // 3. 鲤鱼沟水渠边坡
-    if (x > 740 && x < 1920 && z > -1080 && z < -820) {
-      var dCanal = Geo.getLiyugouDistance(x, z);
-      if (dCanal < 19) {
-        if (dCanal <= Geo.LIYUGOU_HALF_WIDTH) {
-          lerp3(PAL.lakeBedDeep, PAL.canalBank, dCanal / Geo.LIYUGOU_HALF_WIDTH, out);
-        } else {
-          lerp3(PAL.canalBank, PAL.paddyA, Geo.smoothstep(Geo.LIYUGOU_HALF_WIDTH, 19, dCanal), out);
-        }
+      if (Geo.pointInPolygon(x, z, Geo.YUNHU.parkPoly)) {
+        lerp3(PAL.parkLawn, PAL.parkLawnVar, noise1 * 0.65 + noise2 * 0.35, out);
         return out;
       }
     }
 
-    // 4. 山体与丘陵（铁山笔架峰及远丘）
+    // 3. 远山丘陵与铁山笔架峰
     if (y > 9.0) {
       if (y < 38) {
         lerp3(PAL.paddyB, PAL.forestFoot, Geo.smoothstep(9, 38, y), out);
-      } else if (y < 125) {
-        lerp3(PAL.forestFoot, PAL.forestMid, Geo.smoothstep(38, 125, y), out);
+      } else if (y < 135) {
+        lerp3(PAL.forestFoot, PAL.forestMid, Geo.smoothstep(38, 135, y), out);
       } else {
-        lerp3(PAL.forestMid, PAL.forestRidge, Geo.smoothstep(125, 195, y), out);
-        if (y > 165) {
-          lerp3(out, PAL.rockPeak, Geo.smoothstep(165, 240, y) * (0.35 + 0.35 * noise2), out);
+        lerp3(PAL.forestMid, PAL.forestRidge, Geo.smoothstep(135, 240, y), out);
+        if (y > 210) {
+          lerp3(out, PAL.rockPeak, Geo.smoothstep(210, 340, y) * (0.35 + 0.35 * noise2), out);
         }
       }
-      out[0] *= 0.92 + 0.14 * noise1;
-      out[1] *= 0.92 + 0.14 * noise1;
-      out[2] *= 0.92 + 0.14 * noise1;
+      var mMod = 0.92 + 0.14 * noise1;
+      out[0] *= mMod;
+      out[1] *= mMod;
+      out[2] *= mMod;
       return out;
     }
 
-    // 5. 云湖周边公园绿地
-    if (uYunhu < 1.48 || (x > 266 && x < 604 && z > 145 && z < 435)) {
-      var inParkBox = x > 266 && x < 604 && z > 145 && z < 435;
-      var parkStrength = inParkBox ? 1.0 : 1.0 - Geo.smoothstep(1.06, 1.48, uYunhu);
-      lerp3(PAL.parkLawn, PAL.parkLawnVar, noise1 * 0.65 + noise2 * 0.35, tmp);
-      if (parkStrength >= 0.99) {
-        out[0] = tmp[0]; out[1] = tmp[1]; out[2] = tmp[2];
+    // 4. 湖东溪流（CANAL_SEGMENTS）边坡（仅在云湖之外）
+    var dCanal = Geo.getCanalDistance(x, z);
+    if (dCanal < 17) {
+      if (dCanal <= Geo.CANAL_HALF_WIDTH) {
+        lerp3(PAL.lakeBedDeep, PAL.canalBank, dCanal / Geo.CANAL_HALF_WIDTH, out);
+      } else {
+        lerp3(PAL.canalBank, PAL.parkLawn, Geo.smoothstep(Geo.CANAL_HALF_WIDTH, 17, dCanal), out);
+      }
+      return out;
+    }
+
+    // 5. OSM 土地利用区块着色（公园绿地 / 学校 / 医院 / 商业 / 现代住宅区）
+    var lu = Geo.getLanduseAt(x, z);
+    if (lu) {
+      if (lu.type === 'park') {
+        lerp3(PAL.parkLawn, PAL.parkLawnVar, noise1 * 0.65 + noise2 * 0.35, out);
         return out;
       }
-      lerp3(PAL.oldTownGround, tmp, parkStrength, out);
-      return out;
+      if (lu.type === 'school') {
+        lerp3(PAL.schoolPlaza, PAL.newTownGround, noise2 * 0.25, out);
+        return out;
+      }
+      if (lu.type === 'hospital' || lu.type === 'commercial') {
+        lerp3(PAL.hospitalPlaza, PAL.newTownGround, noise1 * 0.2, out);
+        return out;
+      }
+      if (lu.type === 'residential') {
+        lerp3(PAL.newTownGround, PAL.schoolPlaza, noise1 * 0.18, out);
+        return out;
+      }
     }
 
-    // 6. 主城区地面（东南岸城镇核心范围）
-    var inUrbanCore = side > 0 && x > -1280 && x < 1560 && z > -1150 && z < 1150;
-    if (inUrbanCore) {
-      var tNew = Geo.smoothstep(-20, 120, z);
-      lerp3(PAL.oldTownGround, PAL.newTownGround, tNew, out);
+    // 6. 老城核心（深暖灰石板基调）与东南现代城区
+    if (side > 0 && x > -1280 && x < 1920 && z > -1320 && z < 1780) {
+      var oldMaskX = Geo.smoothstep(-140, 20, x) * (1.0 - Geo.smoothstep(540, 700, x));
+      var oldMaskZ = Geo.smoothstep(-660, -500, z) * (1.0 - Geo.smoothstep(220, 380, z));
+      var oldMask = oldMaskX * oldMaskZ;
+
+      lerp3(PAL.oldTownGround, PAL.oldTownDark, noise2 * 0.45, _colorTmp);
+      lerp3(PAL.newTownGround, _colorTmp, oldMask, out);
+
       var urbanMod = 0.94 + 0.10 * noise1;
       out[0] *= urbanMod;
       out[1] *= urbanMod;
       out[2] *= urbanMod;
-      // 城郊过渡带逐渐混入农田绿意
-      var edgeX = Math.max(Geo.smoothstep(1150, 1560, x), Geo.smoothstep(-850, -1280, x));
-      var edgeZ = Geo.smoothstep(860, 1150, z);
+
+      // 城郊过渡带平滑融入水田果林
+      var edgeX = Math.max(Geo.smoothstep(1560, 1920, x), Geo.smoothstep(-960, -1280, x));
+      var edgeZ = Math.max(Geo.smoothstep(1420, 1780, z), Geo.smoothstep(-1050, -1320, z));
       var edgeBlend = Math.max(edgeX, edgeZ);
       if (edgeBlend > 0.01) {
-        lerp3(PAL.paddyA, PAL.paddyB, noise2, tmp);
-        lerp3(out, tmp, edgeBlend * 0.78, out);
+        lerp3(PAL.paddyA, PAL.paddyB, noise2, _colorTmp);
+        lerp3(out, _colorTmp, edgeBlend * 0.85, out);
       }
       return out;
     }
 
-    // 7. 外围农田水田拼块与江北低丘缓坡
+    // 7. 榕江西岸凤江镇建成区
+    if (side < 0 && x > -1560 && x < -140 && z > -780 && z < 460) {
+      var fjMaskX = Geo.smoothstep(-1560, -1340, x) * (1.0 - Geo.smoothstep(-260, -140, x));
+      var fjMaskZ = Geo.smoothstep(-780, -580, z) * (1.0 - Geo.smoothstep(260, 460, z));
+      var fjMask = fjMaskX * fjMaskZ;
+      if (fjMask > 0.05) {
+        lerp3(PAL.paddyB, PAL.fengjiangGround, fjMask, out);
+        var fjMod = 0.95 + 0.08 * noise1;
+        out[0] *= fjMod;
+        out[1] *= fjMod;
+        out[2] *= fjMod;
+        return out;
+      }
+    }
+
+    // 8. 外围水田拼块与林坡
     var cellX = Math.floor(x / 64);
     var cellZ = Math.floor(z / 64);
     var fx = (x - cellX * 64) / 64;
@@ -200,12 +238,12 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 1. 双层地形网格（核心 3000m 420x420 + 外围 6000m 无缝环形裙边）
+  // 1. 双层地形网格（核心 4800m 480×480 [10m步长] + 外围 ±4800m 无缝裙边）
   // ---------------------------------------------------------------------------
   function buildCoreTerrain(THREE, Geo, mat) {
-    var segs = 420;
-    var size = 3000;
-    var half = 1500;
+    var segs = 480;
+    var size = 4800;
+    var half = 2400;
     var stride = segs + 1;
     var vertCount = stride * stride;
 
@@ -254,18 +292,18 @@
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
 
-    // 统一 ±1500m 边界法线，彻底消除接缝明暗线
+    // 统一 ±2400m 边界法线，彻底消除核心与裙边接缝明暗线
     var normals = geo.attributes.normal.array;
     for (var i = 0; i <= segs; i++) {
       var borderIndices = [
-        i,                      // z = -1500
-        segs * stride + i,      // z = +1500
-        i * stride,             // x = -1500
-        i * stride + segs       // x = +1500
+        i,                      // z = -2400
+        segs * stride + i,      // z = +2400
+        i * stride,             // x = -2400
+        i * stride + segs       // x = +2400
       ];
       for (var k = 0; k < borderIndices.length; k++) {
         var bi = borderIndices[k] * 3;
-        var n = computeAnalyticalNormal(Geo, positions[bi], positions[bi + 2], 3.0);
+        var n = computeAnalyticalNormal(Geo, positions[bi], positions[bi + 2], 4.0);
         normals[bi] = n[0];
         normals[bi + 1] = n[1];
         normals[bi + 2] = n[2];
@@ -279,10 +317,10 @@
   }
 
   function buildOuterSkirt(THREE, Geo, mat) {
-    // 空心方形外环网格：内圈严格对齐 ±1500m 的 420 段顶点，外圈延展至 ±3000m
-    var segPerSide = 420;
+    // 空心方形外环网格：内圈严格对齐 ±2400m 的 480 段顶点，外圈无缝延展至 ±4800m
+    var segPerSide = 480;
     var perimCount = segPerSide * 4;
-    var rings = 26;
+    var rings = 24;
     var vertCount = (rings + 1) * perimCount;
 
     var positions = new Float32Array(vertCount * 3);
@@ -291,7 +329,7 @@
 
     for (var r = 0; r <= rings; r++) {
       var s = r / rings;
-      var L = r === 0 ? 1500 : (r === rings ? 3000 : 1500 + 1500 * (0.36 * s + 0.64 * s * s));
+      var L = r === 0 ? 2400 : (r === rings ? 4800 : 2400 + 2400 * (0.35 * s + 0.65 * s * s));
       for (var u = 0; u < perimCount; u++) {
         var sideIdx = Math.floor(u / segPerSide);
         var stepIdx = u - sideIdx * segPerSide;
@@ -299,19 +337,15 @@
         var coord = -L + 2 * L * t;
         var x, z;
         if (sideIdx === 0) {
-          // North edge: (-L,-L) -> (+L,-L)
           x = stepIdx === 0 ? -L : coord;
           z = -L;
         } else if (sideIdx === 1) {
-          // East edge: (+L,-L) -> (+L,+L)
           x = L;
           z = stepIdx === 0 ? -L : coord;
         } else if (sideIdx === 2) {
-          // South edge: (+L,+L) -> (-L,+L)
           x = stepIdx === 0 ? L : (L - 2 * L * t);
           z = L;
         } else {
-          // West edge: (-L,+L) -> (-L,-L)
           x = -L;
           z = stepIdx === 0 ? L : (L - 2 * L * t);
         }
@@ -341,7 +375,6 @@
         var b = row0 + uNext;
         var c = row1 + uk;
         var d = row1 + uNext;
-        // 朝上 (+Y) 绕序
         indices[ptr++] = a;
         indices[ptr++] = b;
         indices[ptr++] = c;
@@ -361,7 +394,7 @@
     var normals = geo.attributes.normal.array;
     for (var u0 = 0; u0 < perimCount; u0++) {
       var i30 = u0 * 3;
-      var n = computeAnalyticalNormal(Geo, positions[i30], positions[i30 + 2], 3.0);
+      var n = computeAnalyticalNormal(Geo, positions[i30], positions[i30 + 2], 4.0);
       normals[i30] = n[0];
       normals[i30 + 1] = n[1];
       normals[i30 + 2] = n[2];
@@ -374,7 +407,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. 自定义 GLSL 水面着色器与水系几何
+  // 2. 自定义 GLSL 水面着色器与真实水系几何
   // ---------------------------------------------------------------------------
   function createWaterMaterial(THREE, isRiver, flowDirX, flowDirZ) {
     var uniforms = THREE.UniformsUtils.merge([
@@ -383,10 +416,10 @@
         uTime:         { value: 0 },
         uIsRiver:      { value: isRiver ? 1.0 : 0.0 },
         uFlowDir:      { value: new THREE.Vector2(flowDirX, flowDirZ) },
-        uDeepColor:    { value: new THREE.Color(0x1b4b54).convertSRGBToLinear() },
-        uShallowColor: { value: new THREE.Color(0x36756b).convertSRGBToLinear() },
-        uSkyColor:     { value: new THREE.Color(0x7caad6).convertSRGBToLinear() },
-        uHorizonColor: { value: new THREE.Color(0xe8d1ae).convertSRGBToLinear() },
+        uDeepColor:    { value: new THREE.Color(0x16525e).convertSRGBToLinear() },
+        uShallowColor: { value: new THREE.Color(0x2d7b74).convertSRGBToLinear() },
+        uSkyColor:     { value: new THREE.Color(0x72a6d8).convertSRGBToLinear() },
+        uHorizonColor: { value: new THREE.Color(0xaec4d4).convertSRGBToLinear() },
         uSunDir:       { value: new THREE.Vector3(0.55, 0.42, 0.72).normalize() },
         uSunColor:     { value: new THREE.Color(0xffdfb0).convertSRGBToLinear() },
         uSunIntensity: { value: 1.15 }
@@ -439,7 +472,7 @@
       '    h += sin((q1.x + q1.y) * 0.34 + t * 2.3) * 0.16;',
       '    h += cos((q2.x * 0.48 - q2.y * 0.42) + t * 2.8) * 0.10;',
       '  } else {',
-      '    float r = length(p - vec2(430.0, 280.0));',
+      '    float r = length(p - vec2(388.0, 285.0));',
       '    h += sin(r * 0.18 - t * 1.6) * 0.25;',
       '    h += sin(p.x * 0.16 + p.y * 0.12 + t * 1.3) * 0.28;',
       '    h += cos(p.x * 0.28 - p.y * 0.24 - t * 1.7) * 0.20;',
@@ -468,7 +501,7 @@
       '  float skyT = clamp(R.y * 1.35 + 0.12, 0.0, 1.0);',
       '  vec3 envRefl = mix(uHorizonColor, uSkyColor, skyT);',
       '',
-      '  vec3 col = mix(baseWater, envRefl, clamp(fresnel * 0.88, 0.08, 0.88));',
+      '  vec3 col = mix(baseWater, envRefl, clamp(fresnel * 0.45, 0.06, 0.46));',
       '',
       '  vec3 H = normalize(uSunDir + V);',
       '  float spec = pow(max(dot(N, H), 0.0), 150.0);',
@@ -509,68 +542,102 @@
     return out;
   }
 
-  function buildWaterRibbonGeometry(THREE, points, halfWidth, yLevel, crossSegs, maxStep) {
-    var pts = resamplePolyline(points, maxStep || 22);
+  // A. 榕江南河变宽水面（直接配对采样 RIVER_WEST_BANK 与 RIVER_EAST_BANK，延伸至 ±5800m 覆盖 ±4800m 全域）
+  function buildRongjiangWaterGeometry(THREE, Geo) {
+    var cPts = resamplePolyline(Geo.RIVER_CURVE_POINTS, 28);
+    var westBank = Geo.RIVER_WEST_BANK;
+    var eastBank = Geo.RIVER_EAST_BANK;
+    var crossSegs = 8;
     var cols = crossSegs + 1;
-    var vertCount = pts.length * cols;
+    var vertCount = cPts.length * cols;
 
     var positions = new Float32Array(vertCount * 3);
     var uvs = new Float32Array(vertCount * 2);
     var shores = new Float32Array(vertCount);
     var cumDist = 0;
+    var yLevel = Geo.RIVER_WATER_Y;
+    var tuck = 3.2; // 岸缘微嵌入河岸斜坡 3.2m 下方，杜绝弯道露缝
 
-    for (var i = 0; i < pts.length; i++) {
+    var prevWParam = -1;
+    var prevEParam = -1;
+
+    for (var i = 0; i < cPts.length; i++) {
+      var p = cPts[i];
       if (i > 0) {
-        cumDist += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        cumDist += Math.hypot(p[0] - cPts[i - 1][0], p[1] - cPts[i - 1][1]);
       }
-      var tx = 0, tz = 0;
-      if (i === 0) {
-        tx = pts[1][0] - pts[0][0];
-        tz = pts[1][1] - pts[0][1];
-      } else if (i === pts.length - 1) {
-        tx = pts[i][0] - pts[i - 1][0];
-        tz = pts[i][1] - pts[i - 1][1];
+      var wRes = Geo.closestOnPolyline(p[0], p[1], westBank);
+      var wParam = wRes.segIdx + wRes.t;
+      if (wParam < prevWParam) {
+        wParam = prevWParam;
       } else {
-        tx = pts[i + 1][0] - pts[i - 1][0];
-        tz = pts[i + 1][1] - pts[i - 1][1];
+        prevWParam = wParam;
       }
-      var tLen = Math.hypot(tx, tz) || 1;
-      tx /= tLen;
-      tz /= tLen;
-      // 垂直于流向的水平法线
-      var nx = -tz;
-      var nz = tx;
+      var wSeg = Math.min(westBank.length - 2, Math.floor(wParam));
+      var wT = wParam - wSeg;
+      var wA = westBank[wSeg], wB = westBank[wSeg + 1];
+      var wx = wA[0] + (wB[0] - wA[0]) * wT;
+      var wz = wA[1] + (wB[1] - wA[1]) * wT;
+
+      var eRes = Geo.closestOnPolyline(p[0], p[1], eastBank);
+      var eParam = eRes.segIdx + eRes.t;
+      if (eParam < prevEParam) {
+        eParam = prevEParam;
+      } else {
+        prevEParam = eParam;
+      }
+      var eSeg = Math.min(eastBank.length - 2, Math.floor(eParam));
+      var eT = eParam - eSeg;
+      var eA = eastBank[eSeg], eB = eastBank[eSeg + 1];
+      var ex = eA[0] + (eB[0] - eA[0]) * eT;
+      var ez = eA[1] + (eB[1] - eA[1]) * eT;
+
+      var dx = ex - wx;
+      var dz = ez - wz;
+      var spanLen = Math.hypot(dx, dz) || 1;
+      var ux = dx / spanLen;
+      var uz = dz / spanLen;
+      var wExtX = wx - ux * tuck;
+      var wExtZ = wz - uz * tuck;
+      var eExtX = ex + ux * tuck;
+      var eExtZ = ez + uz * tuck;
 
       for (var c = 0; c <= crossSegs; c++) {
         var u = c / crossSegs;
-        var lat = (u * 2 - 1) * halfWidth;
         var idx = i * cols + c;
-        positions[idx * 3] = pts[i][0] + nx * lat;
+        positions[idx * 3] = wExtX + (eExtX - wExtX) * u;
         positions[idx * 3 + 1] = yLevel;
-        positions[idx * 3 + 2] = pts[i][1] + nz * lat;
+        positions[idx * 3 + 2] = wExtZ + (eExtZ - wExtZ) * u;
 
         uvs[idx * 2] = u;
-        uvs[idx * 2 + 1] = cumDist / 100.0;
+        uvs[idx * 2 + 1] = cumDist / 120.0;
 
         var absLat = Math.abs(u * 2 - 1);
-        shores[idx] = Math.max(0, Math.min(1, (absLat - 0.55) / 0.45));
+        shores[idx] = Math.max(0, Math.min(1, (absLat - 0.52) / 0.48));
       }
     }
 
-    var indices = new Uint32Array((pts.length - 1) * crossSegs * 6);
-    var ptr = 0;
-    for (var i2 = 0; i2 < pts.length - 1; i2++) {
+    var indices = [];
+    function pushTriUp(ia, ib, ic) {
+      var ax = positions[ia * 3], az = positions[ia * 3 + 2];
+      var bx = positions[ib * 3], bz = positions[ib * 3 + 2];
+      var cx = positions[ic * 3], cz = positions[ic * 3 + 2];
+      var ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      if (Math.abs(ny) < 1e-4) return;
+      if (ny > 0) {
+        indices.push(ia, ib, ic);
+      } else {
+        indices.push(ia, ic, ib);
+      }
+    }
+    for (var i2 = 0; i2 < cPts.length - 1; i2++) {
       for (var c2 = 0; c2 < crossSegs; c2++) {
         var a = i2 * cols + c2;
         var b = a + 1;
         var cIdx = a + cols;
         var d = cIdx + 1;
-        indices[ptr++] = a;
-        indices[ptr++] = b;
-        indices[ptr++] = cIdx;
-        indices[ptr++] = b;
-        indices[ptr++] = d;
-        indices[ptr++] = cIdx;
+        pushTriUp(a, b, cIdx);
+        pushTriUp(b, d, cIdx);
       }
     }
 
@@ -578,95 +645,476 @@
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('aShore', new THREE.BufferAttribute(shores, 1));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
+  }
+
+  // B. 2D 含孔洞多边形耳切法（用于云湖真实 S 曲轮廓扣除湖心岛）
+  function signedAreaXZ(poly) {
+    var sum = 0;
+    for (var i = 0; i < poly.length; i++) {
+      var a = poly[i];
+      var b = poly[(i + 1) % poly.length];
+      sum += a[0] * b[1] - b[0] * a[1];
+    }
+    return sum * 0.5;
+  }
+
+  function cleanClosedPoly(raw) {
+    var pts = [];
+    for (var i = 0; i < raw.length; i++) {
+      var p = raw[i];
+      if (pts.length > 0 && Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) < 1e-4) {
+        continue;
+      }
+      pts.push([p[0], p[1]]);
+    }
+    if (pts.length > 1 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-4) {
+      pts.pop();
+    }
+    return pts;
+  }
+
+  // 按边向外（outwardSign = +1）或向内（outwardSign = -1）微偏置多边形，使水面严密咬合岸坡
+  function offsetPolyXZ(poly, amount) {
+    var ccw = signedAreaXZ(poly) > 0;
+    var n = poly.length;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var prev = poly[(i - 1 + n) % n];
+      var curr = poly[i];
+      var next = poly[(i + 1) % n];
+      var e1x = curr[0] - prev[0], e1z = curr[1] - prev[1];
+      var l1 = Math.hypot(e1x, e1z) || 1;
+      e1x /= l1; e1z /= l1;
+      var e2x = next[0] - curr[0], e2z = next[1] - curr[1];
+      var l2 = Math.hypot(e2x, e2z) || 1;
+      e2x /= l2; e2z /= l2;
+      // CCW 多边形在 XZ 平面右侧法线 (+dz, -dx) 为外法线
+      var sign = ccw ? 1 : -1;
+      var n1x = sign * e1z, n1z = -sign * e1x;
+      var n2x = sign * e2z, n2z = -sign * e2x;
+      var bx = n1x + n2x, bz = n1z + n2z;
+      var bl = Math.hypot(bx, bz);
+      if (bl < 1e-4) {
+        out.push([curr[0] + n1x * amount, curr[1] + n1z * amount]);
+      } else {
+        bx /= bl; bz /= bl;
+        var dot = bx * n1x + bz * n1z;
+        var scale = Math.min(1.6, 1.0 / Math.max(0.45, dot));
+        out.push([curr[0] + bx * amount * scale, curr[1] + bz * amount * scale]);
+      }
+    }
+    return out;
+  }
+
+  function pointInTriXZ(px, pz, ax, az, bx, bz, cx, cz) {
+    var v0x = cx - ax, v0z = cz - az;
+    var v1x = bx - ax, v1z = bz - az;
+    var v2x = px - ax, v2z = pz - az;
+    var dot00 = v0x * v0x + v0z * v0z;
+    var dot01 = v0x * v1x + v0z * v1z;
+    var dot02 = v0x * v2x + v0z * v2z;
+    var dot11 = v1x * v1x + v1z * v1z;
+    var dot12 = v1x * v2x + v1z * v2z;
+    var denom = dot00 * dot11 - dot01 * dot01;
+    if (Math.abs(denom) < 1e-10) return false;
+    var inv = 1 / denom;
+    var u = (dot11 * dot02 - dot01 * dot12) * inv;
+    var v = (dot00 * dot12 - dot01 * dot02) * inv;
+    return u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6;
+  }
+
+  function segsIntersectXZ(ax, az, bx, bz, cx, cz, dx, dz) {
+    function ccw(p1x, p1z, p2x, p2z, p3x, p3z) {
+      return (p3z - p1z) * (p2x - p1x) > (p2z - p1z) * (p3x - p1x);
+    }
+    return ccw(ax, az, cx, cz, dx, dz) !== ccw(bx, bz, cx, cz, dx, dz) &&
+           ccw(ax, az, bx, bz, cx, cz) !== ccw(ax, az, bx, bz, dx, dz);
+  }
+
+  function bridgeHoleIntoOuter(outerCCW, holeCW) {
+    // 找孔洞最右顶点（最大 X），向 +X 射线求与外环最近交点并桥接
+    var hIdx = 0;
+    for (var i = 1; i < holeCW.length; i++) {
+      if (holeCW[i][0] > holeCW[hIdx][0]) hIdx = i;
+    }
+    var hx = holeCW[hIdx][0];
+    var hz = holeCW[hIdx][1];
+
+    var bestT = Infinity;
+    var bestEdge = -1;
+    var bestX = hx;
+    for (var j = 0; j < outerCCW.length; j++) {
+      var a = outerCCW[j];
+      var b = outerCCW[(j + 1) % outerCCW.length];
+      if ((a[1] <= hz && b[1] > hz) || (b[1] <= hz && a[1] > hz)) {
+        var tEdge = (hz - a[1]) / (b[1] - a[1]);
+        var ix = a[0] + tEdge * (b[0] - a[0]);
+        if (ix >= hx && (ix - hx) < bestT) {
+          bestT = ix - hx;
+          bestEdge = j;
+          bestX = ix;
+        }
+      }
+    }
+
+    if (bestEdge < 0) {
+      // 兜底：最近外环顶点
+      var minD = Infinity;
+      var minV = 0;
+      for (var v = 0; v < outerCCW.length; v++) {
+        var d = Math.hypot(outerCCW[v][0] - hx, outerCCW[v][1] - hz);
+        if (d < minD) { minD = d; minV = v; }
+      }
+      bestEdge = minV;
+    } else {
+      var eA = outerCCW[bestEdge];
+      var eB = outerCCW[(bestEdge + 1) % outerCCW.length];
+      var candIdx = eA[0] >= eB[0] ? bestEdge : (bestEdge + 1) % outerCCW.length;
+      // 检查三角形 (H, M, cand) 内是否有反射外环点阻挡可见性
+      var bestAng = Infinity;
+      var mx = bestX, mz = hz;
+      var cx = outerCCW[candIdx][0], cz = outerCCW[candIdx][1];
+      for (var k = 0; k < outerCCW.length; k++) {
+        if (k === candIdx) continue;
+        var pk = outerCCW[k];
+        if (pk[0] >= hx && pointInTriXZ(pk[0], pk[1], hx, hz, mx, mz, cx, cz)) {
+          var ang = Math.abs(Math.atan2(pk[1] - hz, pk[0] - hx));
+          if (ang < bestAng) {
+            bestAng = ang;
+            candIdx = k;
+          }
+        }
+      }
+      bestEdge = candIdx;
+    }
+
+    // 拼接环：outer[0..bestEdge] -> hole[hIdx..hIdx] -> outer[bestEdge..end]
+    var merged = [];
+    for (var o1 = 0; o1 <= bestEdge; o1++) {
+      merged.push(outerCCW[o1]);
+    }
+    for (var h = 0; h < holeCW.length; h++) {
+      merged.push(holeCW[(hIdx + h) % holeCW.length]);
+    }
+    merged.push(holeCW[hIdx]);
+    for (var o2 = bestEdge; o2 < outerCCW.length; o2++) {
+      merged.push(outerCCW[o2]);
+    }
+    return merged;
+  }
+
+  function earClipCCW(pts) {
+    var n = pts.length;
+    if (n < 3) return [];
+    var idxList = [];
+    for (var i = 0; i < n; i++) idxList.push(i);
+    var tris = [];
+    var guard = n * n * 2;
+    var ptr = 0;
+
+    while (idxList.length > 3 && guard-- > 0) {
+      var len = idxList.length;
+      var found = false;
+      for (var k = 0; k < len; k++) {
+        var i0 = idxList[(ptr + k) % len];
+        var i1 = idxList[(ptr + k + 1) % len];
+        var i2 = idxList[(ptr + k + 2) % len];
+        var ax = pts[i0][0], az = pts[i0][1];
+        var bx = pts[i1][0], bz = pts[i1][1];
+        var cx = pts[i2][0], cz = pts[i2][1];
+        // CCW 凸耳条件: cross((B-A), (C-A)) > 0
+        var cross = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+        if (cross <= 1e-8) continue;
+
+        var hasInside = false;
+        for (var m = 0; m < len; m++) {
+          var im = idxList[m];
+          if (im === i0 || im === i1 || im === i2) continue;
+          var px = pts[im][0], pz = pts[im][1];
+          if (Math.abs(px - ax) < 1e-6 && Math.abs(pz - az) < 1e-6) continue;
+          if (Math.abs(px - bx) < 1e-6 && Math.abs(pz - bz) < 1e-6) continue;
+          if (Math.abs(px - cx) < 1e-6 && Math.abs(pz - cz) < 1e-6) continue;
+          if (pointInTriXZ(px, pz, ax, az, bx, bz, cx, cz)) {
+            hasInside = true;
+            break;
+          }
+        }
+        if (!hasInside) {
+          tris.push(i0, i1, i2);
+          idxList.splice((ptr + k + 1) % len, 1);
+          ptr = (ptr + k) % idxList.length;
+          found = true;
+          break;
+        }
+      }
+      if (!found) break;
+    }
+    if (idxList.length === 3) {
+      tris.push(idxList[0], idxList[1], idxList[2]);
+    }
+    return tris;
   }
 
   function buildYunhuWaterGeometry(THREE, Geo) {
-    var poly = Geo.YUNHU_POLY;
-    var angCount = poly.length;
-    var rings = 14;
+    var outerClean = cleanClosedPoly(Geo.YUNHU.outerPoly);
+    var islandClean = cleanClosedPoly(Geo.YUNHU.islandPoly);
+
+    // outer 向外偏置 1.6m、island 向内收缩 1.6m，使水面嵌入湖岸和岛岸下，零露缝且零 Z-fighting
+    if (signedAreaXZ(outerClean) < 0) outerClean.reverse(); // outer -> CCW
+    if (signedAreaXZ(islandClean) > 0) islandClean.reverse(); // island -> CW
+
+    var outerTucked = offsetPolyXZ(outerClean, 1.6);
+    var islandTucked = offsetPolyXZ(islandClean, 1.6); // CW 环向“外(即岛内)”偏移正量
+
+    var mergedPoly = bridgeHoleIntoOuter(outerTucked, islandTucked);
+    var baseTris = earClipCCW(mergedPoly);
+
+    // 将每个三角形细分为 16 个子三角形（2 级中点细分），保证湖面顶点密度以细腻呈现浅水岸线、雾效与高光
+    var vertMap = new Map();
+    var vertsXZ = [];
+    var finalIndices = [];
+
+    function getOrAddVert(x, z) {
+      var key = Math.round(x * 100) + '_' + Math.round(z * 100);
+      var existing = vertMap.get(key);
+      if (existing !== undefined) return existing;
+      var idx = vertsXZ.length;
+      vertsXZ.push([x, z]);
+      vertMap.set(key, idx);
+      return idx;
+    }
+
+    function subdivideTri(i0, i1, i2, depth) {
+      if (depth <= 0) {
+        // 确认绕序在 +Y 朝上（XZ CCW -> (B-A)x(C-A) < 0 in Three.js? Wait: in Three.js XZ, (x,0,z) cross:
+        // v1 = (bx-ax, 0, bz-az), v2 = (cx-ax, 0, cz-az)
+        // v1 x v2 . y = (bz-az)*(cx-ax) - (bx-ax)*(cz-az)
+        // For +Y normal, we need (bz-az)*(cx-ax) - (bx-ax)*(cz-az) > 0, i.e., (bx-ax)*(cz-az) - (bz-az)*(cx-ax) < 0!
+        // Since mergedPoly is CCW ((bx-ax)*(cz-az)-(bz-az)*(cx-ax) > 0), swap i1 and i2 for +Y normal!
+        finalIndices.push(i0, i2, i1);
+        return;
+      }
+      var p0 = vertsXZ[i0], p1 = vertsXZ[i1], p2 = vertsXZ[i2];
+      var m01 = getOrAddVert((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5);
+      var m12 = getOrAddVert((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5);
+      var m20 = getOrAddVert((p2[0] + p0[0]) * 0.5, (p2[1] + p0[1]) * 0.5);
+      subdivideTri(i0, m01, m20, depth - 1);
+      subdivideTri(m01, i1, m12, depth - 1);
+      subdivideTri(m20, m12, i2, depth - 1);
+      subdivideTri(m01, m12, m20, depth - 1);
+    }
+
+    for (var t = 0; t < baseTris.length; t += 3) {
+      var a = mergedPoly[baseTris[t]];
+      var b = mergedPoly[baseTris[t + 1]];
+      var c = mergedPoly[baseTris[t + 2]];
+      var ia = getOrAddVert(a[0], a[1]);
+      var ib = getOrAddVert(b[0], b[1]);
+      var ic = getOrAddVert(c[0], c[1]);
+      subdivideTri(ia, ib, ic, 2);
+    }
+
+    var y = Geo.YUNHU.waterY;
     var cx = Geo.YUNHU.center[0];
     var cz = Geo.YUNHU.center[1];
-    var y = Geo.YUNHU.waterY;
-    var tuckScale = 1.075; // 外扩 ~10m 严密嵌入驳岸护坡下，杜绝岸边露缝
+    var vCount = vertsXZ.length;
+    var positions = new Float32Array(vCount * 3);
+    var uvs = new Float32Array(vCount * 2);
+    var shores = new Float32Array(vCount);
 
-    var vertCount = 1 + rings * angCount;
-    var positions = new Float32Array(vertCount * 3);
-    var uvs = new Float32Array(vertCount * 2);
-    var shores = new Float32Array(vertCount);
+    for (var v = 0; v < vCount; v++) {
+      var px = vertsXZ[v][0];
+      var pz = vertsXZ[v][1];
+      positions[v * 3] = px;
+      positions[v * 3 + 1] = y;
+      positions[v * 3 + 2] = pz;
 
-    positions[0] = cx;
-    positions[1] = y;
-    positions[2] = cz;
-    uvs[0] = 0.5;
-    uvs[1] = 0.5;
-    shores[0] = 0.0;
+      uvs[v * 2] = 0.5 + (px - cx) / (Geo.YUNHU.rx * 2.2);
+      uvs[v * 2 + 1] = 0.5 + (pz - cz) / (Geo.YUNHU.rz * 2.2);
 
-    for (var r = 1; r <= rings; r++) {
-      var frac = (r / rings) * tuckScale;
-      for (var a = 0; a < angCount; a++) {
-        var px = cx + (poly[a][0] - cx) * frac;
-        var pz = cz + (poly[a][1] - cz) * frac;
-        var idx = 1 + (r - 1) * angCount + a;
-        positions[idx * 3] = px;
-        positions[idx * 3 + 1] = y;
-        positions[idx * 3 + 2] = pz;
-        uvs[idx * 2] = 0.5 + (px - cx) / (Geo.YUNHU.rx * 2.2);
-        uvs[idx * 2 + 1] = 0.5 + (pz - cz) / (Geo.YUNHU.rz * 2.2);
-
-        var shoreVal = Math.max(0, Math.min(1, (frac - 0.72) / 0.30));
-        // 日月双岛周边同样呈现浅水岸线过渡
-        for (var k = 0; k < Geo.YUNHU.islands.length; k++) {
-          var isl = Geo.YUNHU.islands[k];
-          var dIsl = Math.hypot((px - isl.x) / isl.rx, (pz - isl.z) / isl.rz);
-          if (dIsl < 1.35) {
-            shoreVal = Math.max(shoreVal, 1.0 - Math.max(0, (dIsl - 0.75) / 0.60));
-          }
-        }
-        shores[idx] = shoreVal;
-      }
-    }
-
-    var indices = new Uint32Array(angCount * 3 + (rings - 1) * angCount * 6);
-    var ptr = 0;
-    for (var a0 = 0; a0 < angCount; a0++) {
-      var aNext = (a0 + 1) % angCount;
-      indices[ptr++] = 0;
-      indices[ptr++] = 1 + aNext;
-      indices[ptr++] = 1 + a0;
-    }
-    for (var r2 = 1; r2 < rings; r2++) {
-      var base0 = 1 + (r2 - 1) * angCount;
-      var base1 = 1 + r2 * angCount;
-      for (var a1 = 0; a1 < angCount; a1++) {
-        var a1Next = (a1 + 1) % angCount;
-        var p0 = base0 + a1;
-        var p1 = base0 + a1Next;
-        var p2 = base1 + a1;
-        var p3 = base1 + a1Next;
-        indices[ptr++] = p0;
-        indices[ptr++] = p1;
-        indices[ptr++] = p2;
-        indices[ptr++] = p1;
-        indices[ptr++] = p3;
-        indices[ptr++] = p2;
-      }
+      var dOuter = Geo.distanceToPolygon(px, pz, Geo.YUNHU.outerPoly);
+      var dIsl = Geo.distanceToPolygon(px, pz, Geo.YUNHU.islandPoly);
+      var dShore = Math.min(dOuter, dIsl);
+      shores[v] = Math.max(0, Math.min(1, 1.0 - dShore / 14.0));
     }
 
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('aShore', new THREE.BufferAttribute(shores, 1));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.setIndex(finalIndices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  // C. 湖东溪流水带（仅沿 CANAL_SEGMENTS.south 与 CANAL_SEGMENTS.north，严禁落入云湖多边形内部）
+  function buildCanalWaterGeometry(THREE, Geo) {
+    var segments = [Geo.CANAL_SEGMENTS.south, Geo.CANAL_SEGMENTS.north];
+    var crossSegs = 4;
+    var cols = crossSegs + 1;
+    var halfW = Geo.CANAL_HALF_WIDTH + 2.5;
+    var yCanal = Geo.CANAL_WATER_Y;
+    var yRiver = Geo.RIVER_WATER_Y;
+
+    var allPos = [];
+    var allUv = [];
+    var allShore = [];
+    var allIdx = [];
+
+    for (var sIdx = 0; sIdx < segments.length; sIdx++) {
+      var rawPts = segments[sIdx];
+      if (!rawPts || rawPts.length < 2) continue;
+      var pts = resamplePolyline(rawPts, 18);
+
+      // 裁除严格位于云湖外边界内部的端点，保证云湖内绝无溪流水面
+      var filtered = [];
+      for (var fi = 0; fi < pts.length; fi++) {
+        var fp = pts[fi];
+        if (Geo.pointInPolygon(fp[0], fp[1], Geo.YUNHU.outerPoly)) {
+          continue;
+        }
+        filtered.push(fp);
+      }
+      if (filtered.length < 2) continue;
+
+      var baseVert = allPos.length / 3;
+      var cumDist = 0;
+
+      for (var i = 0; i < filtered.length; i++) {
+        var pt = filtered[i];
+        if (i > 0) {
+          cumDist += Math.hypot(pt[0] - filtered[i - 1][0], pt[1] - filtered[i - 1][1]);
+        }
+        var tx = 0, tz = 0;
+        if (i === 0) {
+          tx = filtered[1][0] - pt[0];
+          tz = filtered[1][1] - pt[1];
+        } else if (i === filtered.length - 1) {
+          tx = pt[0] - filtered[i - 1][0];
+          tz = pt[1] - filtered[i - 1][1];
+        } else {
+          tx = filtered[i + 1][0] - filtered[i - 1][0];
+          tz = filtered[i + 1][1] - filtered[i - 1][1];
+        }
+        var tLen = Math.hypot(tx, tz) || 1;
+        var nx = -tz / tLen;
+        var nz = tx / tLen;
+
+        // 当北段溪流接近/汇入榕江时，水面高程平滑降至河面以下汇合，避免浮在榕江之上
+        var rInfo = Geo.getRiverInfo(pt[0], pt[1]);
+        var yCenter = yCanal;
+        if (rInfo.inside) {
+          yCenter = yRiver - 0.12;
+        } else if (rInfo.signedDist < 24) {
+          var tDrop = 1.0 - Geo.smoothstep(0, 24, rInfo.signedDist);
+          yCenter = yCanal + (yRiver - 0.08 - yCanal) * tDrop;
+        }
+
+        for (var c = 0; c <= crossSegs; c++) {
+          var u = c / crossSegs;
+          var lat = (u * 2 - 1) * halfW;
+          var vx = pt[0] + nx * lat;
+          var vz = pt[1] + nz * lat;
+          // 防止边角顶点伸入云湖水面产生 Z-fighting
+          if (Geo.pointInPolygon(vx, vz, Geo.YUNHU.outerPoly)) {
+            vx = pt[0];
+            vz = pt[1];
+          }
+          allPos.push(vx, yCenter, vz);
+          allUv.push(u, cumDist / 80.0);
+          var absLat = Math.abs(u * 2 - 1);
+          allShore.push(Math.max(0, Math.min(1, (absLat - 0.45) / 0.55)));
+        }
+
+        if (i < filtered.length - 1) {
+          for (var c2 = 0; c2 < crossSegs; c2++) {
+            var a = baseVert + i * cols + c2;
+            var b = a + 1;
+            var cIdx = a + cols;
+            var d = cIdx + 1;
+            allIdx.push(a, b, cIdx, b, d, cIdx);
+          }
+        }
+      }
+    }
+
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(allPos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(allUv, 2));
+    geo.setAttribute('aShore', new THREE.Float32BufferAttribute(allShore, 1));
+    geo.setIndex(allIdx);
     geo.computeVertexNormals();
     return geo;
   }
 
   // ---------------------------------------------------------------------------
-  // 3. 沿江路防洪堤墙、石砌护岸压顶、云湖驳岸石栏 & 铁山标志峰
+  // 3. 沿江路防洪堤墙、石砌护岸、云湖驳岸石栏 & 铁山远景山脊（合并降低 Draw Calls）
   // ---------------------------------------------------------------------------
+  function pushBoxSegment(posArr, normArr, uvArr, idxArr, x0, z0, y0Bot, y0Top, x1, z1, y1Bot, y1Top, hw, uLen) {
+    var sx = x1 - x0;
+    var sz = z1 - z0;
+    var sLen = Math.hypot(sx, sz) || 1;
+    var px = (-sz / sLen) * hw;
+    var pz = (sx / sLen) * hw;
+
+    var corners = [
+      [x0 + px, y0Top, z0 + pz], [x0 - px, y0Top, z0 - pz],
+      [x1 - px, y1Top, z1 - pz], [x1 + px, y1Top, z1 + pz],
+      [x0 + px, y0Bot, z0 + pz], [x0 - px, y0Bot, z0 - pz],
+      [x1 - px, y1Bot, z1 - pz], [x1 + px, y1Bot, z1 + pz]
+    ];
+    var faces = [
+      { idx: [0, 3, 2, 1], n: [0, 1, 0], uMax: uLen, vMax: 1 },
+      { idx: [0, 4, 7, 3], n: [px / hw, 0, pz / hw], uMax: uLen, vMax: 1 },
+      { idx: [2, 6, 5, 1], n: [-px / hw, 0, -pz / hw], uMax: uLen, vMax: 1 }
+    ];
+    for (var f = 0; f < faces.length; f++) {
+      var fc = faces[f];
+      var fb = posArr.length / 3;
+      var uvQuad = [[0, 0], [fc.uMax, 0], [fc.uMax, fc.vMax], [0, fc.vMax]];
+      for (var v = 0; v < 4; v++) {
+        var p = corners[fc.idx[v]];
+        posArr.push(p[0], p[1], p[2]);
+        normArr.push(fc.n[0], fc.n[1], fc.n[2]);
+        uvArr.push(uvQuad[v][0], uvQuad[v][1]);
+      }
+      idxArr.push(fb, fb + 1, fb + 2, fb, fb + 2, fb + 3);
+    }
+  }
+
+  function appendBoxTransformed(THREE, posArr, normArr, uvArr, idxArr, boxGeo, cx, cy, cz, rotY) {
+    var g = boxGeo;
+    var pAttr = g.attributes.position;
+    var nAttr = g.attributes.normal;
+    var uAttr = g.attributes.uv;
+    var index = g.index;
+    var base = posArr.length / 3;
+    var cosR = Math.cos(rotY);
+    var sinR = Math.sin(rotY);
+
+    for (var i = 0; i < pAttr.count; i++) {
+      var lx = pAttr.getX(i), ly = pAttr.getY(i), lz = pAttr.getZ(i);
+      posArr.push(
+        cx + lx * cosR + lz * sinR,
+        cy + ly,
+        cz - lx * sinR + lz * cosR
+      );
+      var nx = nAttr.getX(i), ny = nAttr.getY(i), nz = nAttr.getZ(i);
+      normArr.push(
+        nx * cosR + nz * sinR,
+        ny,
+        -nx * sinR + nz * cosR
+      );
+      uvArr.push(uAttr.getX(i), uAttr.getY(i));
+    }
+    for (var k = 0; k < index.count; k++) {
+      idxArr.push(base + index.getX(k));
+    }
+  }
+
   function buildEmbankmentAndCurbs(THREE, Geo, Textures, colliders) {
     var detailGroup = new THREE.Group();
     detailGroup.name = 'embankment_waterfront_details';
@@ -674,347 +1122,207 @@
     var stoneWallMat = Textures.getMaterial('embankment_stone', { repeatX: 4, repeatY: 1, roughness: 0.88 });
     var graniteMat = Textures.getMaterial('granite', { repeatX: 2, repeatY: 1, roughness: 0.72 });
 
-    // A. 沿江路临江侧防洪墙压顶 (跳过老码头广场口、棉湖大桥南桥台、S237南桥台)
+    var wallPositions = [], wallNormals = [], wallUvs = [], wallIndices = [];
+    var granPositions = [], granNormals = [], granUvs = [], granIndices = [];
+
+    // 关键缺口坐标：老码头广场 (+55,-295) / 解放路沿江口、棉湖大桥东端、棉湖大道西桥东端、沿江北端跨溪桥
+    var wharfCenter = [55, -295];
+    var jiefangNode = Geo.NODES.YANJIANG_JIEFANG;
+    var mBridgeEnd = Geo.NODES.BRIDGE_N_ABUT;
+    var yjBridgePt = Geo.NODES.YANJIANG_BRIDGE;
+    var aveBridgeEnd = Geo.NODES.AVE_E_ABUT;
+    var yjAvePt = Geo.NODES.YANJIANG_SW;
+    var creekBridgeS = Geo.NODES.YANJIANG_NE;
+
+    function isInGap(mx, mz) {
+      if (Math.hypot(mx - wharfCenter[0], mz - wharfCenter[1]) < 22) return true;
+      if (Math.hypot(mx - jiefangNode[0], mz - jiefangNode[1]) < 22) return true;
+      if (Math.hypot(mx - mBridgeEnd[0], mz - mBridgeEnd[1]) < 22) return true;
+      if (Math.hypot(mx - yjBridgePt[0], mz - yjBridgePt[1]) < 20) return true;
+      if (Math.hypot(mx - aveBridgeEnd[0], mz - aveBridgeEnd[1]) < 24) return true;
+      if (Math.hypot(mx - yjAvePt[0], mz - yjAvePt[1]) < 22) return true;
+      if (Math.hypot(mx - creekBridgeS[0], mz - creekBridgeS[1]) < 20) return true;
+      return false;
+    }
+
+    // A. 沿江路临江侧花岗岩防洪堤墙与望柱（市区主段 Z ∈ [-1220, 1450]）
     var yjRoad = Geo.getRoadById('yanjiang');
     if (yjRoad) {
-      var pts = resamplePolyline(yjRoad.points, 14);
-      var wallHalfW = 0.28;
-      var wallOffset = yjRoad.width * 0.5 + 1.1; // 8.1m 临江侧路肩外缘
-      var wharfPt = Geo.NODES.YANJIANG_JIEFANG;
-      var bridgePt = Geo.NODES.YANJIANG_BRIDGE;
-      var s237Pt = Geo.NODES.S237_NE_ABUT_S;
-
-      // 计算沿江路临江侧偏移点序列
-      var wallPts = [];
-      for (var i = 0; i < pts.length; i++) {
-        var ax = i === 0 ? pts[0][0] : pts[i - 1][0];
-        var az = i === 0 ? pts[0][1] : pts[i - 1][1];
-        var bx = i === pts.length - 1 ? pts[i][0] : pts[i + 1][0];
-        var bz = i === pts.length - 1 ? pts[i][1] : pts[i + 1][1];
-        var dx = bx - ax;
-        var dz = bz - az;
-        var len = Math.hypot(dx, dz) || 1;
-        // 尝试左侧法线 (+dz, -dx) 与右侧法线 (-dz, +dx)，选择离河更近的一侧
-        var lx = pts[i][0] + (dz / len) * wallOffset;
-        var lz = pts[i][1] - (dx / len) * wallOffset;
-        var rx = pts[i][0] - (dz / len) * wallOffset;
-        var rz = pts[i][1] + (dx / len) * wallOffset;
-        var useLeft = Geo.getRiverDistance(lx, lz) <= Geo.getRiverDistance(rx, rz);
-        var wx = useLeft ? lx : rx;
-        var wz = useLeft ? lz : rz;
-        wallPts.push([wx, wz]);
-      }
-
-      var wallPositions = [];
-      var wallNormals = [];
-      var wallUvs = [];
-      var wallIndices = [];
-      var capPositions = [];
-      var capNormals = [];
-      var capUvs = [];
-      var capIndices = [];
-
-      function pushBoxSegment(posArr, normArr, uvArr, idxArr, x0, z0, y0Bot, y0Top, x1, z1, y1Bot, y1Top, hw, uLen) {
-        var sx = x1 - x0;
-        var sz = z1 - z0;
-        var sLen = Math.hypot(sx, sz) || 1;
-        var px = (-sz / sLen) * hw;
-        var pz = (sx / sLen) * hw;
-
-        // 4 个截面顶点 (0:L_top, 1:R_top, 2:R_bot, 3:L_bot) x 2 端 + 顶/侧各自展开
-        var base = posArr.length / 3;
-        var corners = [
-          [x0 + px, y0Top, z0 + pz], [x0 - px, y0Top, z0 - pz],
-          [x1 - px, y1Top, z1 - pz], [x1 + px, y1Top, z1 + pz],
-          [x0 + px, y0Bot, z0 + pz], [x0 - px, y0Bot, z0 - pz],
-          [x1 - px, y1Bot, z1 - pz], [x1 + px, y1Bot, z1 + pz]
-        ];
-        var faces = [
-          { idx: [0, 3, 2, 1], n: [0, 1, 0], uMax: uLen, vMax: 1 }, // top
-          { idx: [0, 4, 7, 3], n: [px / hw, 0, pz / hw], uMax: uLen, vMax: 1 }, // left
-          { idx: [2, 6, 5, 1], n: [-px / hw, 0, -pz / hw], uMax: uLen, vMax: 1 } // right
-        ];
-        for (var f = 0; f < faces.length; f++) {
-          var fc = faces[f];
-          var fb = posArr.length / 3;
-          var uvQuad = [[0, 0], [fc.uMax, 0], [fc.uMax, fc.vMax], [0, fc.vMax]];
-          for (var v = 0; v < 4; v++) {
-            var p = corners[fc.idx[v]];
-            posArr.push(p[0], p[1], p[2]);
-            normArr.push(fc.n[0], fc.n[1], fc.n[2]);
-            uvArr.push(uvQuad[v][0], uvQuad[v][1]);
-          }
-          idxArr.push(fb, fb + 1, fb + 2, fb, fb + 2, fb + 3);
+      var urbanYjPts = [];
+      for (var ui = 0; ui < yjRoad.points.length; ui++) {
+        if (yjRoad.points[ui][1] <= 1560 && yjRoad.points[ui][1] >= -1220) {
+          urbanYjPts.push(yjRoad.points[ui]);
         }
-        return base;
       }
+      if (urbanYjPts.length >= 2) {
+        var pts = resamplePolyline(urbanYjPts, 14);
+        var wallHalfW = 0.28;
+        var wallOffset = yjRoad.width * 0.5 + 1.1; // 7.1m 临江侧路肩外缘
+        var wallPts = [];
 
-      var postMatrices = [];
-      for (var j = 0; j < wallPts.length - 1; j++) {
-        var ax2 = wallPts[j][0], az2 = wallPts[j][1];
-        var bx2 = wallPts[j + 1][0], bz2 = wallPts[j + 1][1];
-        var mx = (ax2 + bx2) * 0.5;
-        var mz = (az2 + bz2) * 0.5;
+        for (var i = 0; i < pts.length; i++) {
+          var ax = i === 0 ? pts[0][0] : pts[i - 1][0];
+          var az = i === 0 ? pts[0][1] : pts[i - 1][1];
+          var bx = i === pts.length - 1 ? pts[i][0] : pts[i + 1][0];
+          var bz = i === pts.length - 1 ? pts[i][1] : pts[i + 1][1];
+          var dx = bx - ax;
+          var dz = bz - az;
+          var len = Math.hypot(dx, dz) || 1;
+          var lx = pts[i][0] + (dz / len) * wallOffset;
+          var lz = pts[i][1] - (dx / len) * wallOffset;
+          var rx = pts[i][0] - (dz / len) * wallOffset;
+          var rz = pts[i][1] + (dx / len) * wallOffset;
+          var useLeft = Geo.getRiverDistance(lx, lz) <= Geo.getRiverDistance(rx, rz);
+          wallPts.push([useLeft ? lx : rx, useLeft ? lz : rz]);
+        }
 
-        // 老码头广场与桥台入口处留出通道缺口
-        if (Math.hypot(mx - wharfPt[0], mz - wharfPt[1]) < 24) continue;
-        if (Math.hypot(mx - bridgePt[0], mz - bridgePt[1]) < 16) continue;
-        if (Math.hypot(mx - s237Pt[0], mz - s237Pt[1]) < 16) continue;
+        var postBox = new THREE.BoxGeometry(0.74, 1.32, 0.74);
 
-        var g0 = Geo.getGroundHeight(ax2, az2);
-        var g1 = Geo.getGroundHeight(bx2, bz2);
-        var segLen = Math.hypot(bx2 - ax2, bz2 - az2);
+        for (var j = 0; j < wallPts.length - 1; j++) {
+          var ax2 = wallPts[j][0], az2 = wallPts[j][1];
+          var bx2 = wallPts[j + 1][0], bz2 = wallPts[j + 1][1];
+          var mx = (ax2 + bx2) * 0.5;
+          var mz = (az2 + bz2) * 0.5;
 
+          if (isInGap(mx, mz)) continue;
+
+          var g0 = Geo.getGroundHeight(ax2, az2);
+          var g1 = Geo.getGroundHeight(bx2, bz2);
+          var segLen = Math.hypot(bx2 - ax2, bz2 - az2);
+
+          pushBoxSegment(
+            wallPositions, wallNormals, wallUvs, wallIndices,
+            ax2, az2, g0 - 0.7, g0 + 0.92,
+            bx2, bz2, g1 - 0.7, g1 + 0.92,
+            wallHalfW, segLen / 4.0
+          );
+          pushBoxSegment(
+            granPositions, granNormals, granUvs, granIndices,
+            ax2, az2, g0 + 0.90, g0 + 1.06,
+            bx2, bz2, g1 + 0.90, g1 + 1.06,
+            wallHalfW + 0.08, segLen / 3.0
+          );
+
+          if (j % 2 === 0) {
+            var ang = Math.atan2(bx2 - ax2, bz2 - az2);
+            appendBoxTransformed(THREE, granPositions, granNormals, granUvs, granIndices, postBox, ax2, g0 + 0.62, az2, ang);
+            colliders.push({
+              cx: mx,
+              cz: mz,
+              halfW: wallHalfW + 0.35,
+              halfD: segLen * 0.55,
+              rotY: ang,
+              minY: Math.min(g0, g1) - 0.5,
+              maxY: Math.max(g0, g1) + 1.4
+            });
+          }
+        }
+      }
+    }
+
+    // B. 榕江南河东岸（RIVER_EAST_BANK）石砌护岸压顶条（跳过桥跨、老码头及北溪出口）
+    var eastPtsRaw = [];
+    for (var ei = 0; ei < Geo.RIVER_EAST_BANK.length; ei++) {
+      var ep = Geo.RIVER_EAST_BANK[ei];
+      if (ep[1] >= -1240 && ep[1] <= 1450) {
+        eastPtsRaw.push(ep);
+      }
+    }
+    if (eastPtsRaw.length >= 2) {
+      var ePts = resamplePolyline(eastPtsRaw, 22);
+      for (var ej = 0; ej < ePts.length - 1; ej++) {
+        var pa = ePts[ej], pb = ePts[ej + 1];
+        var edx = pb[0] - pa[0], edz = pb[1] - pa[1];
+        var elen = Math.hypot(edx, edz) || 1;
+        // RIVER_EAST_BANK 自南向北走，右侧法线 (-dz, dx) 指向东南陆岸；偏移 +6m 落在石砌护岸腰线
+        var enx = -edz / elen;
+        var enz = edx / elen;
+        var q0x = pa[0] + enx * 6.0, q0z = pa[1] + enz * 6.0;
+        var q1x = pb[0] + enx * 6.0, q1z = pb[1] + enz * 6.0;
+        var emx = (q0x + q1x) * 0.5, emz = (q0z + q1z) * 0.5;
+        if (isInGap(emx, emz)) continue;
+        if (Geo.getRiverInfo(emx, emz).inside) continue;
+
+        var gy0 = Geo.getGroundHeight(q0x, q0z);
+        var gy1 = Geo.getGroundHeight(q1x, q1z);
         pushBoxSegment(
           wallPositions, wallNormals, wallUvs, wallIndices,
-          ax2, az2, g0 - 0.7, g0 + 0.92,
-          bx2, bz2, g1 - 0.7, g1 + 0.92,
-          wallHalfW, segLen / 4.0
+          q0x, q0z, gy0 - 0.8, gy0 + 0.25,
+          q1x, q1z, gy1 - 0.8, gy1 + 0.25,
+          0.55, elen / 4.0
         );
-        pushBoxSegment(
-          capPositions, capNormals, capUvs, capIndices,
-          ax2, az2, g0 + 0.90, g0 + 1.06,
-          bx2, bz2, g1 + 0.90, g1 + 1.06,
-          wallHalfW + 0.08, segLen / 3.0
-        );
-
-        // 每两段设置一根望柱墩头
-        if (j % 2 === 0) {
-          var ang = Math.atan2(bx2 - ax2, bz2 - az2);
-          postMatrices.push({ x: ax2, y: g0 + 0.62, z: az2, rotY: ang });
-        }
-
-        // 每两段合并一个防穿模碰撞体（避免过多碎片）
-        if (j % 2 === 0) {
-          var yaw = Math.atan2(bx2 - ax2, bz2 - az2);
-          colliders.push({
-            cx: mx,
-            cz: mz,
-            halfW: wallHalfW + 0.35,
-            halfD: segLen * 0.55,
-            rotY: yaw,
-            minY: Math.min(g0, g1) - 0.5,
-            maxY: Math.max(g0, g1) + 1.4
-          });
-        }
-      }
-
-      if (wallPositions.length > 0) {
-        var wallGeo = new THREE.BufferGeometry();
-        wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
-        wallGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wallNormals, 3));
-        wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUvs, 2));
-        wallGeo.setIndex(wallIndices);
-        var wallMesh = new THREE.Mesh(wallGeo, stoneWallMat);
-        wallMesh.name = 'yanjiang_floodwall';
-        wallMesh.castShadow = true;
-        wallMesh.receiveShadow = true;
-        detailGroup.add(wallMesh);
-
-        var capGeo = new THREE.BufferGeometry();
-        capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPositions, 3));
-        capGeo.setAttribute('normal', new THREE.Float32BufferAttribute(capNormals, 3));
-        capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(capUvs, 2));
-        capGeo.setIndex(capIndices);
-        var capMesh = new THREE.Mesh(capGeo, graniteMat);
-        capMesh.name = 'yanjiang_floodwall_cap';
-        capMesh.castShadow = true;
-        capMesh.receiveShadow = true;
-        detailGroup.add(capMesh);
-
-        if (postMatrices.length > 0) {
-          var postGeo = new THREE.BoxGeometry(0.76, 1.32, 0.76);
-          var postInst = new THREE.InstancedMesh(postGeo, graniteMat, postMatrices.length);
-          postInst.name = 'yanjiang_floodwall_posts';
-          postInst.castShadow = true;
-          postInst.receiveShadow = true;
-          var dummy = new THREE.Object3D();
-          for (var p = 0; p < postMatrices.length; p++) {
-            dummy.position.set(postMatrices[p].x, postMatrices[p].y, postMatrices[p].z);
-            dummy.rotation.set(0, postMatrices[p].rotY, 0);
-            dummy.updateMatrix();
-            postInst.setMatrixAt(p, dummy.matrix);
-          }
-          postInst.instanceMatrix.needsUpdate = true;
-          detailGroup.add(postInst);
-        }
       }
     }
 
-    // B. 榕江南河东南堤顶石砌压顶条（沿 crest dist=112m 连续收边，跳过老码头台阶与桥台）
-    var crestCurve = Geo.RIVER_CURVE_POINTS;
-    var crestPts = resamplePolyline(crestCurve, 26);
-    var revetPos = [];
-    var revetNorm = [];
-    var revetUv = [];
-    var revetIdx = [];
-    var crestOff = Geo.RIVER_HALF_WIDTH + 27.5; // 112.5m 堤顶护坡肩缘
-    var stairPos = [-756, -459];
-    var mBridgeAbut = Geo.NODES.BRIDGE_S_ABUT;
-    var sBridgeAbut = Geo.NODES.S237_NE_ABUT_S;
+    // C. 云湖环湖花岗岩驳岸护坎（按真实 outerPoly 轮廓，在古桥/九曲桥落脚点及溪流口留出接口）
+    var poly = cleanClosedPoly(Geo.YUNHU.outerPoly);
+    var outerCurb = offsetPolyXZ(poly, 0.45);
+    var nPoly = outerCurb.length;
+    var gapSpots = [
+      Geo.YUNHU.northBridge[0],
+      Geo.YUNHU.northBridge[Geo.YUNHU.northBridge.length - 1],
+      Geo.YUNHU.nineTurnBridge[0],
+      Geo.YUNHU.nineTurnBridge[Geo.YUNHU.nineTurnBridge.length - 1],
+      Geo.CANAL_SEGMENTS.south[Geo.CANAL_SEGMENTS.south.length - 1],
+      Geo.CANAL_SEGMENTS.north[0]
+    ];
 
-    var crestLine = [];
-    for (var ci = 0; ci < crestPts.length; ci++) {
-      var ca = ci === 0 ? crestPts[0] : crestPts[ci - 1];
-      var cb = ci === crestPts.length - 1 ? crestPts[ci] : crestPts[ci + 1];
-      var cdx = cb[0] - ca[0];
-      var cdz = cb[1] - ca[1];
-      var clen = Math.hypot(cdx, cdz) || 1;
-      // SW->NE 流向，右侧法线 (-dz, +dx) 为东南城镇岸
-      var cx = crestPts[ci][0] - (cdz / clen) * crestOff;
-      var cz = crestPts[ci][1] + (cdx / clen) * crestOff;
-      if (Math.hypot(cx, cz) < 2200) {
-        crestLine.push([cx, cz]);
+    for (var yi = 0; yi < nPoly; yi++) {
+      var yNext = (yi + 1) % nPoly;
+      var q0 = outerCurb[yi];
+      var q1 = outerCurb[yNext];
+      var qmx = (q0[0] + q1[0]) * 0.5;
+      var qmz = (q0[1] + q1[1]) * 0.5;
+
+      var skipCurb = false;
+      for (var gs = 0; gs < gapSpots.length; gs++) {
+        if (Math.hypot(qmx - gapSpots[gs][0], qmz - gapSpots[gs][1]) < 6.5) {
+          skipCurb = true;
+          break;
+        }
       }
-    }
-    for (var cj = 0; cj < crestLine.length - 1; cj++) {
-      var pA = crestLine[cj];
-      var pB = crestLine[cj + 1];
-      var cmx = (pA[0] + pB[0]) * 0.5;
-      var cmz = (pA[1] + pB[1]) * 0.5;
-      if (Math.hypot(cmx - stairPos[0], cmz - stairPos[1]) < 16) continue;
-      if (Math.hypot(cmx - mBridgeAbut[0], cmz - mBridgeAbut[1]) < 18) continue;
-      if (Math.hypot(cmx - sBridgeAbut[0], cmz - sBridgeAbut[1]) < 18) continue;
+      if (skipCurb) continue;
 
-      var yg0 = Geo.getGroundHeight(pA[0], pA[1]);
-      var yg1 = Geo.getGroundHeight(pB[0], pB[1]);
-      var slen = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
-      var sx2 = pB[0] - pA[0];
-      var sz2 = pB[1] - pA[1];
-      var sl2 = slen || 1;
-      var px2 = (-sz2 / sl2) * 0.45;
-      var pz2 = (sx2 / sl2) * 0.45;
-      var base2 = revetPos.length / 3;
-      revetPos.push(
-        pA[0] + px2, yg0 + 0.16, pA[1] + pz2,
-        pA[0] - px2, yg0 + 0.16, pA[1] - pz2,
-        pB[0] - px2, yg1 + 0.16, pB[1] - pz2,
-        pB[0] + px2, yg1 + 0.16, pB[1] + pz2,
-        pA[0] + px2, yg0 - 0.65, pA[1] + pz2,
-        pB[0] + px2, yg1 - 0.65, pB[1] + pz2
-      );
-      for (var nIdx = 0; nIdx < 4; nIdx++) revetNorm.push(0, 1, 0);
-      revetNorm.push(px2 / 0.45, 0, pz2 / 0.45, px2 / 0.45, 0, pz2 / 0.45);
-      revetUv.push(0, 0, 1, 0, 1, slen / 4, 0, slen / 4, 0, 1, slen / 4, 1);
-      revetIdx.push(
-        base2, base2 + 3, base2 + 2,
-        base2, base2 + 2, base2 + 1,
-        base2, base2 + 4, base2 + 5,
-        base2, base2 + 5, base2 + 3
+      var qlen = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) || 1;
+      var gA = Math.max(Geo.getGroundHeight(q0[0], q0[1]), Geo.YUNHU.waterY + 0.52);
+      var gB = Math.max(Geo.getGroundHeight(q1[0], q1[1]), Geo.YUNHU.waterY + 0.52);
+      var topA = Math.min(1.18, gA + 0.28);
+      var topB = Math.min(1.18, gB + 0.28);
+      pushBoxSegment(
+        granPositions, granNormals, granUvs, granIndices,
+        q0[0], q0[1], -0.25, topA,
+        q1[0], q1[1], -0.25, topB,
+        0.52, qlen / 3.0
       );
     }
-    if (revetPos.length > 0) {
-      var revGeo = new THREE.BufferGeometry();
-      revGeo.setAttribute('position', new THREE.Float32BufferAttribute(revetPos, 3));
-      revGeo.setAttribute('normal', new THREE.Float32BufferAttribute(revetNorm, 3));
-      revGeo.setAttribute('uv', new THREE.Float32BufferAttribute(revetUv, 2));
-      revGeo.setIndex(revetIdx);
-      var revMesh = new THREE.Mesh(revGeo, stoneWallMat);
-      revMesh.name = 'embankment_crest_revetment';
-      revMesh.receiveShadow = true;
-      detailGroup.add(revMesh);
+
+    if (wallPositions.length > 0) {
+      var wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+      wallGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wallNormals, 3));
+      wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUvs, 2));
+      wallGeo.setIndex(wallIndices);
+      var wallMesh = new THREE.Mesh(wallGeo, stoneWallMat);
+      wallMesh.name = 'waterfront_stone_walls';
+      wallMesh.castShadow = true;
+      wallMesh.receiveShadow = true;
+      detailGroup.add(wallMesh);
     }
 
-    // C. 云湖环湖花岗岩驳岸护坎 (y ≈ 0.0 -> 1.15，在西北桥头留出缺口)
-    var poly = Geo.YUNHU_POLY;
-    var ycx = Geo.YUNHU.center[0];
-    var ycz = Geo.YUNHU.center[1];
-    var curbPos = [];
-    var curbUv = [];
-    var curbIdx = [];
-    var curbHalf = 0.55;
-
-    for (var yi = 0; yi < poly.length; yi++) {
-      var yNext = (yi + 1) % poly.length;
-      var q0x = ycx + (poly[yi][0] - ycx) * 1.008;
-      var q0z = ycz + (poly[yi][1] - ycz) * 1.008;
-      var q1x = ycx + (poly[yNext][0] - ycx) * 1.008;
-      var q1z = ycz + (poly[yNext][1] - ycz) * 1.008;
-      var qmx = (q0x + q1x) * 0.5;
-      var qmz = (q0z + q1z) * 0.5;
-
-      // 云湖古桥西北落脚点 (+315, +225) 留出 7m 桥头接口
-      if (Math.hypot(qmx - 315, qmz - 225) < 4.5) continue;
-
-      var qdx = q1x - q0x;
-      var qdz = q1z - q0z;
-      var qlen = Math.hypot(qdx, qdz) || 1;
-      var qnx = (-qdz / qlen) * curbHalf;
-      var qnz = (qdx / qlen) * curbHalf;
-
-      var gA = Math.max(Geo.getGroundHeight(q0x, q0z), Geo.YUNHU.waterY + 0.55);
-      var gB = Math.max(Geo.getGroundHeight(q1x, q1z), Geo.YUNHU.waterY + 0.55);
-      var topA = Math.min(1.18, gA + 0.30);
-      var topB = Math.min(1.18, gB + 0.30);
-      var botY = -0.25;
-
-      var cbBase = curbPos.length / 3;
-      curbPos.push(
-        q0x + qnx, topA, q0z + qnz,
-        q0x - qnx, topA, q0z - qnz,
-        q1x - qnx, topB, q1z - qnz,
-        q1x + qnx, topB, q1z + qnz,
-        q0x + qnx, botY, q0z + qnz,
-        q0x - qnx, botY, q0z - qnz,
-        q1x - qnx, botY, q1z - qnz,
-        q1x + qnx, botY, q1z + qnz
-      );
-      curbUv.push(
-        0, 0, 1, 0, 1, qlen / 3, 0, qlen / 3,
-        0, 1, 1, 1, 1, qlen / 3 + 1, 0, qlen / 3 + 1
-      );
-      curbIdx.push(
-        cbBase + 0, cbBase + 3, cbBase + 2, cbBase + 0, cbBase + 2, cbBase + 1,
-        cbBase + 0, cbBase + 4, cbBase + 7, cbBase + 0, cbBase + 7, cbBase + 3,
-        cbBase + 2, cbBase + 6, cbBase + 5, cbBase + 2, cbBase + 5, cbBase + 1
-      );
-    }
-    if (curbPos.length > 0) {
-      var curbGeo = new THREE.BufferGeometry();
-      curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPos, 3));
-      curbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
-      curbGeo.setIndex(curbIdx);
-      curbGeo.computeVertexNormals();
-      var curbMesh = new THREE.Mesh(curbGeo, graniteMat);
-      curbMesh.name = 'yunhu_lakeside_curb';
-      curbMesh.castShadow = true;
-      curbMesh.receiveShadow = true;
-      detailGroup.add(curbMesh);
+    if (granPositions.length > 0) {
+      var granGeo = new THREE.BufferGeometry();
+      granGeo.setAttribute('position', new THREE.Float32BufferAttribute(granPositions, 3));
+      granGeo.setAttribute('normal', new THREE.Float32BufferAttribute(granNormals, 3));
+      granGeo.setAttribute('uv', new THREE.Float32BufferAttribute(granUvs, 2));
+      granGeo.setIndex(granIndices);
+      var granMesh = new THREE.Mesh(granGeo, graniteMat);
+      granMesh.name = 'waterfront_granite_curbs';
+      granMesh.castShadow = true;
+      granMesh.receiveShadow = true;
+      detailGroup.add(granMesh);
     }
 
     return detailGroup;
-  }
-
-  function buildTieshanPeakLandmark(THREE, Geo, Textures) {
-    var group = new THREE.Group();
-    group.name = 'tieshan_peak';
-
-    var rockMat = Textures.getMaterial('granite', {
-      color: 0x6f7560,
-      repeatX: 4,
-      repeatY: 4,
-      roughness: 0.94
-    });
-
-    // 铁山笔架峰三座山顶的天然花岗岩山脊石组（锚入山顶 -8m 杜绝悬空，同时为 tieshan_peak 提供精确屏幕包围盒）
-    var summits = [
-      { x: 2350, z: 2150, sx: 85, sy: 18, sz: 58, rot: Math.PI * 0.25 },
-      { x: 2630, z: 1870, sx: 64, sy: 14, sz: 46, rot: Math.PI * 0.22 },
-      { x: 2070, z: 2430, sx: 62, sy: 14, sz: 44, rot: Math.PI * 0.28 }
-    ];
-
-    for (var i = 0; i < summits.length; i++) {
-      var sm = summits[i];
-      var gy = Geo.getGroundHeight(sm.x, sm.z);
-      var ridgeGeo = new THREE.DodecahedronGeometry(1.0, 1);
-      var ridge = new THREE.Mesh(ridgeGeo, rockMat);
-      ridge.scale.set(sm.sx, sm.sy, sm.sz);
-      ridge.position.set(sm.x, gy - sm.sy * 0.35, sm.z);
-      ridge.rotation.y = sm.rot;
-      ridge.receiveShadow = true;
-      group.add(ridge);
-    }
-    return group;
   }
 
   // ---------------------------------------------------------------------------
@@ -1034,22 +1342,15 @@
       metalness: 0.02
     });
 
-    // 1. 双层地形网格
+    // 1. 480×480 核心地形 + ±4800m 无缝裙边
     var coreTerrain = buildCoreTerrain(THREE, Geo, terrainMat);
     var outerSkirt = buildOuterSkirt(THREE, Geo, terrainMat);
     group.add(coreTerrain);
     group.add(outerSkirt);
 
-    // 2. 水系网格与自定义着色器
+    // 2. 动态 GLSL 水面（变宽榕江南河 + 含湖心岛抠空云湖 + 分段湖东溪流）
     var riverMat = createWaterMaterial(THREE, true, 0.84, -0.54);
-    var riverGeo = buildWaterRibbonGeometry(
-      THREE,
-      Geo.RIVER_CURVE_POINTS,
-      Geo.RIVER_HALF_WIDTH + 24,
-      Geo.RIVER_WATER_Y,
-      8,
-      20
-    );
+    var riverGeo = buildRongjiangWaterGeometry(THREE, Geo);
     var riverMesh = new THREE.Mesh(riverGeo, riverMat);
     riverMesh.name = 'rongjiang_river_water';
     group.add(riverMesh);
@@ -1060,29 +1361,16 @@
     yunhuMesh.name = 'yunhu_lake_water';
     group.add(yunhuMesh);
 
-    var liyugouMat = createWaterMaterial(THREE, true, 0.98, 0.18);
-    var liyugouGeo = buildWaterRibbonGeometry(
-      THREE,
-      Geo.LIYUGOU_POINTS,
-      Geo.LIYUGOU_HALF_WIDTH + 4,
-      Geo.LIYUGOU_WATER_Y,
-      4,
-      24
-    );
-    var liyugouMesh = new THREE.Mesh(liyugouGeo, liyugouMat);
-    liyugouMesh.name = 'liyugou_canal_water';
-    group.add(liyugouMesh);
+    var canalMat = createWaterMaterial(THREE, true, -0.45, -0.89);
+    var canalGeo = buildCanalWaterGeometry(THREE, Geo);
+    var canalMesh = new THREE.Mesh(canalGeo, canalMat);
+    canalMesh.name = 'liyugou_canal_water';
+    group.add(canalMesh);
 
-    // 3. 防洪墙、石砌护岸压顶、云湖驳岸与铁山标志
+    // 3. 沿江路防洪堤、护岸石栏与云湖驳岸（铁山主峰群由 landmarks.js 独立精雕并注册）
     var colliders = [];
     var details = buildEmbankmentAndCurbs(THREE, Geo, Textures, colliders);
     group.add(details);
-
-    var tieshanGroup = buildTieshanPeakLandmark(THREE, Geo, Textures);
-    group.add(tieshanGroup);
-    if (context && context.landmarkers) {
-      context.landmarkers.tieshan_peak = tieshanGroup;
-    }
 
     if (scene) {
       scene.add(group);
@@ -1091,19 +1379,19 @@
     // 4. 三时段水面自适应参数
     var presets = {
       afternoon: {
-        deep: 0x1b4b54,
-        shallow: 0x36756b,
-        sky: 0x7caad6,
-        horizon: 0xe8d1ae,
+        deep: 0x16525e,
+        shallow: 0x2d7b74,
+        sky: 0x72a6d8,
+        horizon: 0xaec4d4,
         sunDir: [0.55, 0.42, 0.72],
         sunColor: 0xffdfb0,
         sunInt: 1.15
       },
       daylight: {
-        deep: 0x185364,
-        shallow: 0x2e807a,
-        sky: 0x6ba6e0,
-        horizon: 0xc9e2f5,
+        deep: 0x14586a,
+        shallow: 0x2a8580,
+        sky: 0x62a2de,
+        horizon: 0x9cb8d4,
         sunDir: [0.35, 0.85, 0.40],
         sunColor: 0xfff8ea,
         sunInt: 1.0
@@ -1112,14 +1400,14 @@
         deep: 0x112438,
         shallow: 0x1f3e4f,
         sky: 0x2d4069,
-        horizon: 0xd97a4a,
+        horizon: 0xd49664,
         sunDir: [-0.65, 0.14, 0.74],
         sunColor: 0xff914d,
         sunInt: 1.35
       }
     };
 
-    var waterMats = [riverMat, yunhuMat, liyugouMat];
+    var waterMats = [riverMat, yunhuMat, canalMat];
     var currentTod = null;
 
     function applyTimeOfDay(tod) {
@@ -1153,7 +1441,8 @@
       group: group,
       colliders: colliders,
       nightEmitters: { lights: [], emissiveMaterials: [] },
-      update: update
+      update: update,
+      applyTimeOfDay: applyTimeOfDay
     };
   }
 

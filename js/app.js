@@ -27,12 +27,12 @@
     renderer.setSize(width, height, false);
 
     var scene = new THREE.Scene();
-    var camera = new THREE.PerspectiveCamera(48, width / height, 1.5, 11000);
+    var camera = new THREE.PerspectiveCamera(48, width / height, 1.5, 16000);
 
     var state = {
       timeOfDay: 'afternoon',
       renderer: renderer,
-      shadowFocus: [120, 10, 40]
+      shadowFocus: [320, 8, 120]
     };
 
     var context = {
@@ -100,6 +100,7 @@
         var lt = allLights[i];
         var targetInt = lt.userData && lt.userData.duskIntensity != null ? lt.userData.duskIntensity : 2.5;
         lt.intensity = isDusk ? targetInt : 0;
+        lt.visible = isDusk;
       }
       for (var j = 0; j < allEmissives.length; j++) {
         var em = allEmissives[j];
@@ -186,6 +187,9 @@
       },
       getSceneStats: function () {
         var counts = computeSceneCounts();
+        if (!renderer.info || !renderer.info.render || renderer.info.render.calls === 0) {
+          renderer.render(scene, camera);
+        }
         var lmIds = [];
         for (var i = 0; i < Geo.LANDMARKS.length; i++) {
           lmIds.push(Geo.LANDMARKS[i].id);
@@ -193,9 +197,21 @@
         return {
           meshCount: counts.meshCount,
           triangleCount: counts.triangleCount,
+          triangles: counts.triangleCount,
+          drawCalls: renderer.info.render.calls,
+          landmarkCount: Geo.LANDMARKS.length,
+          colliderCount: allColliders.length,
           landmarkIds: lmIds,
           presetIds: Object.keys(Geo.PRESETS),
           timeOfDay: state.timeOfDay
+        };
+      },
+      getGeoOrigin: function () {
+        return {
+          lat: Geo.ORIGIN.lat,
+          lon: Geo.ORIGIN.lon,
+          mPerLat: Geo.ORIGIN.mPerLat,
+          mPerLon: Geo.ORIGIN.mPerLon
         };
       },
       flyToPreset: function (presetId) {

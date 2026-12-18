@@ -14,7 +14,7 @@
     };
   }
 
-  // 合并多个无索引或有索引 BufferGeometry（仅 position + normal，无 color 属性，严格适配 r147 vertexColors: false）
+  // 合并多个 BufferGeometry（仅 position + normal，无 color 属性，严格适配 r147 vertexColors: false）
   function mergePartGeometries(THREE, parts) {
     var nonIndexed = [];
     var totalVerts = 0;
@@ -96,7 +96,8 @@
       '}'
     ].join('\n');
 
-    var geo = new THREE.SphereGeometry(4600, 32, 20);
+    // 半径 9800m，彻底囊括 ±4800m 群山裙边与 4672m 远景铁山笔架峰
+    var geo = new THREE.SphereGeometry(9800, 24, 14);
     var mat = new THREE.ShaderMaterial({
       uniforms: uniforms,
       vertexShader: vertexShader,
@@ -112,45 +113,37 @@
   }
 
   function buildTreeGeometries(THREE) {
-    // 1) 树干（底端 y=0, 顶端 y=1）
-    var trunk = new THREE.CylinderGeometry(0.18, 0.36, 1.0, 7);
+    // 1) 树干（底端 y=0, 顶端 y=1，5棱无盖圆台 = 10 tris）
+    var trunk = new THREE.CylinderGeometry(0.18, 0.36, 1.0, 5, 1, true);
     trunk.translate(0, 0.5, 0);
 
-    // 2) 榕树宽冠（多叶簇扁伞形）
-    var b1 = new THREE.IcosahedronGeometry(0.75, 1);
-    b1.scale(1.22, 0.62, 1.16);
-    b1.translate(0, 0.25, 0);
-    var b2 = new THREE.IcosahedronGeometry(0.58, 1);
-    b2.scale(1.05, 0.55, 1.0);
-    b2.translate(-0.46, 0.08, 0.24);
-    var b3 = new THREE.IcosahedronGeometry(0.56, 1);
-    b3.scale(1.02, 0.55, 1.02);
-    b3.translate(0.45, 0.1, -0.22);
-    var b4 = new THREE.IcosahedronGeometry(0.48, 1);
-    b4.scale(0.95, 0.52, 0.95);
-    b4.translate(0.06, 0.45, 0.12);
-    var banyanCrown = mergePartGeometries(THREE, [b1, b2, b3, b4]);
+    // 2) 榕树宽冠（3簇低面数二十面体扁伞形 = 60 tris）
+    var b1 = new THREE.IcosahedronGeometry(0.76, 0);
+    b1.scale(1.24, 0.62, 1.18);
+    b1.translate(0, 0.24, 0);
+    var b2 = new THREE.IcosahedronGeometry(0.56, 0);
+    b2.scale(1.06, 0.54, 1.02);
+    b2.translate(-0.46, 0.08, 0.22);
+    var b3 = new THREE.IcosahedronGeometry(0.55, 0);
+    b3.scale(1.04, 0.54, 1.02);
+    b3.translate(0.44, 0.10, -0.22);
+    var banyanCrown = mergePartGeometries(THREE, [b1, b2, b3]);
 
-    // 3) 垂柳柔垂冠
-    var w1 = new THREE.SphereGeometry(0.76, 9, 7);
+    // 3) 垂柳柔垂冠（低面数球体+无底圆锥 = 42 tris）
+    var w1 = new THREE.SphereGeometry(0.76, 6, 4);
     w1.scale(0.88, 1.15, 0.88);
     w1.translate(0, 0.1, 0);
-    var w2 = new THREE.ConeGeometry(0.82, 1.15, 9, 1, false);
+    var w2 = new THREE.ConeGeometry(0.82, 1.15, 6, 1, true);
     w2.translate(0, -0.18, 0);
     var willowCrown = mergePartGeometries(THREE, [w1, w2]);
 
-    // 4) 花树/林木簇冠（木棉、黄花风铃木、紫荆、铁山林木）
-    var c1 = new THREE.DodecahedronGeometry(0.68, 1);
-    c1.scale(1.0, 0.9, 1.0);
-    c1.translate(0, 0.22, 0);
-    var c2 = new THREE.DodecahedronGeometry(0.5, 1);
-    c2.translate(-0.34, 0.05, 0.22);
-    var c3 = new THREE.DodecahedronGeometry(0.48, 1);
-    c3.translate(0.32, 0.08, -0.24);
-    var clusterCrown = mergePartGeometries(THREE, [c1, c2, c3]);
+    // 4) 花树/竹林/林木簇冠（低面数二十面体 = 20 tris，远山大面积实例化不卡顿）
+    var clusterCrown = new THREE.IcosahedronGeometry(0.82, 0);
+    clusterCrown.scale(1.12, 0.94, 1.06);
+    clusterCrown.translate(0, 0.18, 0);
 
-    // 5) 灌木球
-    var shrub = new THREE.DodecahedronGeometry(0.6, 1);
+    // 5) 灌木球（20 tris）
+    var shrub = new THREE.IcosahedronGeometry(0.62, 0);
     shrub.scale(1.15, 0.72, 1.15);
     shrub.translate(0, 0.32, 0);
 
@@ -189,16 +182,36 @@
     var willows = [];
     var clusters = [];
     var shrubs = [];
-    var placedTrees = [];
 
+    // 2D 空间哈希加速树木间距检测 (cell = 24m)
+    var treeCell = 24;
+    var treeGrid = new Map();
+    function treeKey(ix, iz) {
+      return (ix + 512) * 1024 + (iz + 512);
+    }
     function tooClose(x, z, minD) {
-      for (var i = 0; i < placedTrees.length; i++) {
-        var t = placedTrees[i];
-        var dx = x - t.x;
-        var dz = z - t.z;
-        if (dx * dx + dz * dz < minD * minD) return true;
+      var r = Math.ceil(minD / treeCell);
+      var cx = Math.floor(x / treeCell);
+      var cz = Math.floor(z / treeCell);
+      var minD2 = minD * minD;
+      for (var ix = cx - r; ix <= cx + r; ix++) {
+        for (var iz = cz - r; iz <= cz + r; iz++) {
+          var arr = treeGrid.get(treeKey(ix, iz));
+          if (!arr) continue;
+          for (var i = 0; i < arr.length; i++) {
+            var dx = x - arr[i].x;
+            var dz = z - arr[i].z;
+            if (dx * dx + dz * dz < minD2) return true;
+          }
+        }
       }
       return false;
+    }
+    function registerTree(x, z) {
+      var k = treeKey(Math.floor(x / treeCell), Math.floor(z / treeCell));
+      var arr = treeGrid.get(k);
+      if (!arr) { arr = []; treeGrid.set(k, arr); }
+      arr.push({ x: x, z: z });
     }
 
     function distToRoadExclude(x, z, skipRoadId) {
@@ -206,6 +219,8 @@
       for (var i = 0; i < Geo.ROADS.length; i++) {
         var r = Geo.ROADS[i];
         if (skipRoadId && r.id === skipRoadId) continue;
+        var ab = r._aabb;
+        if (ab && (x < ab[0] || x > ab[2] || z < ab[1] || z > ab[3])) continue;
         var d = Geo.closestOnPolyline(x, z, r.points).dist - r.width * 0.5;
         if (d < minD) minD = d;
       }
@@ -213,12 +228,12 @@
     }
 
     function isInWaterUnsafe(x, z) {
-      if (Geo.getRiverDistance(x, z) < Geo.RIVER_HALF_WIDTH + 6) return true;
-      if (x > 740 && x < 1920 && z > -1080 && z < -820) {
-        if (Geo.getLiyugouDistance(x, z) < Geo.LIYUGOU_HALF_WIDTH + 3) return true;
-      }
+      var rInfo = Geo.getRiverInfo(x, z);
+      if (rInfo.inside || rInfo.signedDist < 6.5) return true;
+      if (Geo.isInYunhu(x, z, 2.5)) return true;
+      if (Geo.getCanalDistance(x, z) < Geo.CANAL_HALF_WIDTH + 2.8) return true;
       var gy = Geo.getGroundHeight(x, z);
-      if (gy < Geo.YUNHU.waterY + 0.28) return true;
+      if (gy < Geo.YUNHU.waterY + 0.15) return true;
       return false;
     }
 
@@ -250,18 +265,19 @@
       if (type === 'banyan') banyans.push(crownItem);
       else if (type === 'willow') willows.push(crownItem);
       else clusters.push(crownItem);
-      placedTrees.push({ x: x, z: z });
+      registerTree(x, z);
       return true;
     }
 
     var banyanCols = [0x2d5e2e, 0x346a34, 0x265228, 0x3c7138];
     var willowCols = [0x5d9542, 0x6ba24a, 0x4f8739];
+    var bambooCols = [0x4c9341, 0x5ca44f, 0x3f7f38];
     var kapokCols = [0xd84326, 0xe4582f, 0xc7341f];
     var trumpetCols = [0xf2c229, 0xf7d247, 0xe7af1d];
     var bauhiniaCols = [0xc9528e, 0xd8699f, 0xb5447c];
     var forestCols = [0x2b5329, 0x345f2e, 0x3c6934, 0x244724, 0x46723a];
 
-    // 1. 沿江路堤岸与滨江大榕树
+    // 1. 榕江南河东岸（沿江路堤岸）与西岸（凤江堤岸）大榕树
     var yanjiang = Geo.getRoadById('yanjiang');
     if (yanjiang) {
       var yPts = yanjiang.points;
@@ -269,131 +285,236 @@
         var ax = yPts[ys][0], az = yPts[ys][1];
         var bx = yPts[ys + 1][0], bz = yPts[ys + 1][1];
         var segLen = Math.hypot(bx - ax, bz - az);
+        if (segLen < 12) continue;
         var ux = (bx - ax) / segLen, uz = (bz - az) / segLen;
         var nx = -uz, nz = ux;
-        var steps = Math.floor(segLen / 34);
+        var steps = Math.max(1, Math.floor(segLen / 32));
         for (var k = 0; k < steps; k++) {
-          var d = 16 + k * 34 + (rand() - 0.5) * 5;
-          if (d > segLen - 16) continue;
+          var d = (k + 0.5) * (segLen / steps) + (rand() - 0.5) * 4;
           var rx = ax + ux * d;
           var rz = az + uz * d;
           for (var side = -1; side <= 1; side += 2) {
-            var tx = rx + nx * side * 10.2;
-            var tz = rz + nz * side * 10.2;
+            var tx = rx + nx * side * 9.5;
+            var tz = rz + nz * side * 9.5;
             if (isInWaterUnsafe(tx, tz)) continue;
-            if (Geo.isOccupied(tx, tz, 1.5, { allowShoulder: true })) continue;
-            if (distToRoadExclude(tx, tz, 'yanjiang') < 5.5) continue;
-            if (Math.hypot(tx - Geo.NODES.YANJIANG_JIEFANG[0], tz - Geo.NODES.YANJIANG_JIEFANG[1]) < 32) continue;
-            if (Math.hypot(tx - Geo.NODES.YANJIANG_BRIDGE[0], tz - Geo.NODES.YANJIANG_BRIDGE[1]) < 26) continue;
+            if (Geo.isOccupied(tx, tz, 1.3, { allowShoulder: true })) continue;
+            if (distToRoadExclude(tx, tz, 'yanjiang') < 5.0) continue;
+            if (Math.hypot(tx - Geo.NODES.YANJIANG_JIEFANG[0], tz - Geo.NODES.YANJIANG_JIEFANG[1]) < 28) continue;
+            if (Math.hypot(tx - Geo.NODES.YANJIANG_BRIDGE[0], tz - Geo.NODES.YANJIANG_BRIDGE[1]) < 24) continue;
             if (tooClose(tx, tz, 12)) continue;
-            var sc = 0.88 + rand() * 0.45;
+            var sc = 0.9 + rand() * 0.45;
             addTree(
               'banyan',
-              tx,
-              tz,
-              3.2 * sc,
-              0.95 * sc,
-              4.6 * sc,
-              3.6 * sc,
+              tx, tz,
+              3.2 * sc, 0.95 * sc, 4.7 * sc, 3.6 * sc,
               banyanCols[Math.floor(rand() * banyanCols.length)],
-              0x584333,
-              1.1
+              0x584333, 1.0
             );
           }
         }
       }
     }
 
-    // 2. 云湖环湖垂柳、木棉、大榕树及日月双岛景观树
-    var yPoly = Geo.YUNHU_POLY;
+    // 榕江西岸（凤江段）护堤大榕树
+    var westBank = Geo.RIVER_WEST_BANK;
+    if (westBank) {
+      for (var wi = 1; wi < westBank.length - 2; wi++) {
+        var wa = westBank[wi], wb = westBank[wi + 1];
+        if (Math.abs(wa[1]) > 1400 && Math.abs(wb[1]) > 1400) continue;
+        var wLen = Math.hypot(wb[0] - wa[0], wb[1] - wa[1]);
+        if (wLen < 22) continue;
+        var wux = (wb[0] - wa[0]) / wLen, wuz = (wb[1] - wa[1]) / wLen;
+        var wnx = -wuz, wnz = wux;
+        var wSteps = Math.max(1, Math.floor(wLen / 46));
+        for (var wk = 0; wk < wSteps; wk++) {
+          var wd = (wk + 0.5) * (wLen / wSteps);
+          var wrx = wa[0] + wux * wd;
+          var wrz = wa[1] + wuz * wd;
+          // 选择背离河道（西岸陆地）方向的法线
+          var testA = Geo.getRiverInfo(wrx + wnx * 14, wrz + wnz * 14);
+          var dir = (!testA.inside && testA.signedDist > 8) ? 1 : -1;
+          var wtx = wrx + wnx * dir * 15.0;
+          var wtz = wrz + wnz * dir * 15.0;
+          if (isInWaterUnsafe(wtx, wtz)) continue;
+          if (Geo.isOccupied(wtx, wtz, 1.6, { allowShoulder: true })) continue;
+          if (tooClose(wtx, wtz, 18)) continue;
+          var wsc = 0.9 + rand() * 0.45;
+          addTree(
+            'banyan',
+            wtx, wtz,
+            3.1 * wsc, 0.9 * wsc, 4.4 * wsc, 3.5 * wsc,
+            banyanCols[Math.floor(rand() * banyanCols.length)],
+            0x584333, 0.9
+          );
+        }
+      }
+    }
+
+    // 2. 真实云湖 (YUNHU.outerPoly & YUNHU.islandPoly & YUNHU.parkPoly) 垂柳、木棉、大榕树
+    var yPoly = Geo.YUNHU.outerPoly;
     var ycx = Geo.YUNHU.center[0];
     var ycz = Geo.YUNHU.center[1];
-    for (var yi = 0; yi < yPoly.length; yi += 2) {
-      var frac = 1.12 + rand() * 0.14;
-      var lx = ycx + (yPoly[yi][0] - ycx) * frac;
-      var lz = ycz + (yPoly[yi][1] - ycz) * frac;
-      if (isInWaterUnsafe(lx, lz)) continue;
-      if (Geo.isOccupied(lx, lz, 1.4)) continue;
-      if (Math.hypot(lx - 315, lz - 225) < 12) continue;
-      if (tooClose(lx, lz, 12)) continue;
+    for (var yi = 0; yi < yPoly.length - 1; yi++) {
+      var ya = yPoly[yi], yb = yPoly[yi + 1];
+      var yLen = Math.hypot(yb[0] - ya[0], yb[1] - ya[1]);
+      var yux = (yb[0] - ya[0]) / Math.max(1e-3, yLen);
+      var yuz = (yb[1] - ya[1]) / Math.max(1e-3, yLen);
+      var ynx = -yuz, ynz = yux;
+      var ySteps = Math.max(1, Math.floor(yLen / 20));
+      for (var yk = 0; yk < ySteps; yk++) {
+        var yd = (yk + 0.5) * (yLen / ySteps);
+        var ypx = ya[0] + yux * yd;
+        var ypz = ya[1] + yuz * yd;
+        var outDir = Geo.isInYunhu(ypx + ynx * 6, ypz + ynz * 6, 0) ? -1 : 1;
+        var off = 10.2 + rand() * 7.5;
+        var lx = ypx + ynx * outDir * off;
+        var lz = ypz + ynz * outDir * off;
+        if (isInWaterUnsafe(lx, lz)) continue;
+        if (Geo.isOccupied(lx, lz, 1.0, { allowShoulder: true, allowLanduseTypes: ['park'] })) continue;
+        if (distToRoadExclude(lx, lz, null) < 3.0) continue;
+        if (tooClose(lx, lz, 10)) continue;
 
-      var roll = rand();
-      var sc2 = 0.85 + rand() * 0.4;
-      if (roll < 0.48) {
-        addTree('willow', lx, lz, 2.8 * sc2, 0.7 * sc2, 3.2 * sc2, 3.8 * sc2, willowCols[Math.floor(rand() * willowCols.length)], 0x5c4734, 0.7);
-      } else if (roll < 0.78) {
-        addTree('banyan', lx, lz, 3.0 * sc2, 0.9 * sc2, 4.3 * sc2, 3.4 * sc2, banyanCols[Math.floor(rand() * banyanCols.length)], 0x584333, 0.7);
-      } else {
-        addTree('cluster', lx, lz, 3.6 * sc2, 0.75 * sc2, 3.4 * sc2, 3.2 * sc2, kapokCols[Math.floor(rand() * kapokCols.length)], 0x624d3b, 0.7);
+        var roll = rand();
+        var sc2 = 0.85 + rand() * 0.4;
+        if (roll < 0.48) {
+          addTree('willow', lx, lz, 2.8 * sc2, 0.7 * sc2, 3.2 * sc2, 3.8 * sc2, willowCols[Math.floor(rand() * willowCols.length)], 0x5c4734, 0.65);
+        } else if (roll < 0.78) {
+          addTree('banyan', lx, lz, 3.0 * sc2, 0.9 * sc2, 4.3 * sc2, 3.4 * sc2, banyanCols[Math.floor(rand() * banyanCols.length)], 0x584333, 0.65);
+        } else {
+          addTree('cluster', lx, lz, 3.6 * sc2, 0.75 * sc2, 3.4 * sc2, 3.2 * sc2, kapokCols[Math.floor(rand() * kapokCols.length)], 0x624d3b, 0.65);
+        }
       }
     }
 
-    // 日岛与月岛（避让常月亭及连心石拱桥）
-    var islandTrees = [
-      { x: 367, z: 263, type: 'willow', col: 0x5d9542 },
-      { x: 392, z: 262, type: 'cluster', col: 0xd84326 },
-      { x: 373, z: 281, type: 'willow', col: 0x6ba24a },
-      { x: 477, z: 281, type: 'willow', col: 0x5d9542 },
-      { x: 496, z: 284, type: 'cluster', col: 0xe4582f },
-      { x: 488, z: 300, type: 'banyan', col: 0x346a34 }
+    // 云湖公园东岸草坪 & 柴港心园内景树
+    var parkPatches = [
+      { poly: Geo.YUNHU.parkPoly, xMin: 415, xMax: 595, zMin: 90, zMax: 465, step: 22 },
+      { poly: Geo.LANDUSES.find(function (l) { return l.name === '柴港心园'; }) ? Geo.LANDUSES.find(function (l) { return l.name === '柴港心园'; }).pts : null, xMin: 675, xMax: 838, zMin: 1165, zMax: 1310, step: 22 }
     ];
-    for (var it = 0; it < islandTrees.length; it++) {
-      var itp = islandTrees[it];
-      if (isInWaterUnsafe(itp.x, itp.z)) continue;
-      if (itp.type === 'banyan') {
-        addTree('banyan', itp.x, itp.z, 2.5, 0.75, 3.6, 3.0, itp.col, 0x584333, 0.65);
-      } else if (itp.type === 'willow') {
-        addTree('willow', itp.x, itp.z, 2.6, 0.65, 2.8, 3.4, itp.col, 0x5c4734, 0.65);
-      } else {
-        addTree('cluster', itp.x, itp.z, 3.2, 0.7, 3.0, 2.9, itp.col, 0x624d3b, 0.65);
+    for (var pp = 0; pp < parkPatches.length; pp++) {
+      var pk = parkPatches[pp];
+      if (!pk.poly) continue;
+      for (var px = pk.xMin; px <= pk.xMax; px += pk.step) {
+        for (var pz = pk.zMin; pz <= pk.zMax; pz += pk.step) {
+          if (rand() < 0.32) continue;
+          var jx = px + (rand() - 0.5) * 8;
+          var jz = pz + (rand() - 0.5) * 8;
+          if (!Geo.pointInPolygon(jx, jz, pk.poly)) continue;
+          if (isInWaterUnsafe(jx, jz)) continue;
+          if (Geo.isOccupied(jx, jz, 1.4, { allowLanduseTypes: ['park'] })) continue;
+          if (tooClose(jx, jz, 11)) continue;
+          var pr = rand();
+          if (pr < 0.45) {
+            addTree('banyan', jx, jz, 2.9, 0.8, 3.8, 3.1, banyanCols[Math.floor(rand() * banyanCols.length)], 0x584333, 0.65);
+          } else if (pr < 0.78) {
+            addTree('cluster', jx, jz, 3.4, 0.7, 3.2, 3.0, kapokCols[Math.floor(rand() * kapokCols.length)], 0x624d3b, 0.65);
+          } else {
+            addTree('willow', jx, jz, 2.6, 0.65, 2.8, 3.4, willowCols[Math.floor(rand() * willowCols.length)], 0x5c4734, 0.65);
+          }
+        }
       }
     }
 
-    // 3. 棉湖大道中央绿化带（黄花风铃木/紫荆/灌木）与两侧人行道花树
-    var ave = Geo.getRoadById('mianhu_ave');
-    if (ave) {
+    // 真实云湖湖心岛 (YUNHU.islandPoly, 中心 ~344, 405) 垂柳与木棉
+    var islandCandidates = [
+      [340, 382], [348, 388], [337, 402], [352, 412], [342, 424], [350, 430]
+    ];
+    for (var it = 0; it < islandCandidates.length; it++) {
+      var ix = islandCandidates[it][0], iz = islandCandidates[it][1];
+      if (!Geo.pointInPolygon(ix, iz, Geo.YUNHU.islandPoly)) continue;
+      if (Math.hypot(ix - 344, iz - 405) < 7.5) continue; // 避开常月亭本体
+      if (isInWaterUnsafe(ix, iz)) continue;
+      if (it % 3 === 0) {
+        addTree('cluster', ix, iz, 3.2, 0.68, 2.9, 2.8, kapokCols[it % kapokCols.length], 0x624d3b, 0.65);
+      } else {
+        addTree('willow', ix, iz, 2.5, 0.6, 2.6, 3.2, willowCols[it % willowCols.length], 0x5c4734, 0.65);
+      }
+    }
+
+    // 3. 湖东溪流 (CANAL_SEGMENTS.south & north) 两岸翠竹与大榕树
+    var canalLists = [Geo.CANAL_SEGMENTS.south, Geo.CANAL_SEGMENTS.north];
+    for (var cl = 0; cl < canalLists.length; cl++) {
+      var cPts = canalLists[cl];
+      for (var cs = 0; cs < cPts.length - 1; cs++) {
+        var cax = cPts[cs][0], caz = cPts[cs][1];
+        var cbx = cPts[cs + 1][0], cbz = cPts[cs + 1][1];
+        if (Math.max(caz, cbz) > 1950 || Math.min(caz, cbz) < -1300) continue;
+        var cLen = Math.hypot(cbx - cax, cbz - caz);
+        if (cLen < 12) continue;
+        var cux = (cbx - cax) / cLen, cuz = (cbz - caz) / cLen;
+        var cnx = -cuz, cnz = cux;
+        var cSteps = Math.max(1, Math.floor(cLen / 26));
+        for (var ck = 0; ck < cSteps; ck++) {
+          var cd = (ck + 0.5) * (cLen / cSteps);
+          var crx = cax + cux * cd;
+          var crz = caz + cuz * cd;
+          for (var cSide = -1; cSide <= 1; cSide += 2) {
+            var ctx = crx + cnx * cSide * 11.8;
+            var ctz = crz + cnz * cSide * 11.8;
+            if (isInWaterUnsafe(ctx, ctz)) continue;
+            if (Geo.isOccupied(ctx, ctz, 1.2, { allowShoulder: true, allowLanduseTypes: ['park'] })) continue;
+            if (distToRoadExclude(ctx, ctz, null) < 3.5) continue;
+            if (tooClose(ctx, ctz, 10)) continue;
+            var isBamboo = rand() < 0.62;
+            var bSc = 0.85 + rand() * 0.4;
+            if (isBamboo) {
+              addTree('cluster', ctx, ctz, 3.8 * bSc, 0.42 * bSc, 2.7 * bSc, 3.3 * bSc, bambooCols[Math.floor(rand() * bambooCols.length)], 0x4f6d3c, 0.6);
+            } else {
+              addTree('banyan', ctx, ctz, 2.8 * bSc, 0.78 * bSc, 3.7 * bSc, 2.9 * bSc, banyanCols[Math.floor(rand() * banyanCols.length)], 0x584333, 0.6);
+            }
+          }
+        }
+      }
+    }
+
+    // 4. 棉湖大道 (mianhu_ave & mianhu_ave_e) 中央绿化带（黄花风铃木/紫荆）与两侧人行道行道树
+    var aveIds = ['mianhu_ave', 'mianhu_ave_e'];
+    for (var ai = 0; ai < aveIds.length; ai++) {
+      var ave = Geo.getRoadById(aveIds[ai]);
+      if (!ave) continue;
       var aPts = ave.points;
-      for (var ai = 0; ai < aPts.length - 1; ai++) {
-        var pax = aPts[ai][0], paz = aPts[ai][1];
-        var pbx = aPts[ai + 1][0], pbz = aPts[ai + 1][1];
+      for (var asi = 0; asi < aPts.length - 1; asi++) {
+        var pax = aPts[asi][0], paz = aPts[asi][1];
+        var pbx = aPts[asi + 1][0], pbz = aPts[asi + 1][1];
         var alen = Math.hypot(pbx - pax, pbz - paz);
+        if (alen < 20) continue;
         var aux = (pbx - pax) / alen, auz = (pbz - paz) / alen;
         var anx = -auz, anz = aux;
 
-        // 中央绿化带（避开路口前后 20m）
-        for (var md = 22; md <= alen - 22; md += 20) {
+        // 中央绿化带花树与灌木
+        for (var md = 18; md <= alen - 18; md += 18) {
           var mx = pax + aux * md;
           var mz = paz + auz * md;
-          if (distToRoadExclude(mx, mz, 'mianhu_ave') < 10) continue;
+          if (distToRoadExclude(mx, mz, ave.id) < 8) continue;
           if (isInWaterUnsafe(mx, mz)) continue;
           var mgy = Geo.getGroundHeight(mx, mz) + 0.12;
-          var isYellow = (Math.floor(md / 20) + ai) % 2 === 0;
+          var isYellow = (Math.floor(md / 18) + asi) % 2 === 0;
           var fCol = isYellow
             ? trumpetCols[Math.floor(rand() * trumpetCols.length)]
             : bauhiniaCols[Math.floor(rand() * bauhiniaCols.length)];
           trunks.push({ x: mx, y: mgy, z: mz, sx: 0.42, sy: 2.3, sz: 0.42, rotY: rand() * 6, color: 0x5c4736 });
           clusters.push({ x: mx, y: mgy + 2.2, z: mz, sx: 2.2, sy: 2.0, sz: 2.2, rotY: rand() * 6, color: fCol });
-          placedTrees.push({ x: mx, z: mz });
-          if (md + 10 <= alen - 22) {
-            var sx = pax + aux * (md + 10);
-            var sz = paz + auz * (md + 10);
+          registerTree(mx, mz);
+          if (md + 9 <= alen - 18) {
+            var sx = pax + aux * (md + 9);
+            var sz = paz + auz * (md + 9);
             var sgy = Geo.getGroundHeight(sx, sz) + 0.25;
             shrubs.push({ x: sx, y: sgy, z: sz, sx: 1.0, sy: 0.8, sz: 1.0, rotY: rand() * 6, color: 0x3b7635 });
           }
         }
 
-        // 两侧人行道行道树（通过 isOccupied allowShoulder=true 校验）
-        for (var sd = 24; sd <= alen - 24; sd += 26) {
+        // 两侧人行道行道树
+        for (var sd = 20; sd <= alen - 20; sd += 24) {
           var srx = pax + aux * sd;
           var srz = paz + auz * sd;
           for (var sSide = -1; sSide <= 1; sSide += 2) {
             var stx = srx + anx * sSide * 15.2;
             var stz = srz + anz * sSide * 15.2;
             if (isInWaterUnsafe(stx, stz)) continue;
-            if (Geo.isOccupied(stx, stz, 1.2, { allowShoulder: true })) continue;
-            if (distToRoadExclude(stx, stz, 'mianhu_ave') < 4.5) continue;
+            if (Geo.isOccupied(stx, stz, 1.1, { allowShoulder: true })) continue;
+            if (distToRoadExclude(stx, stz, ave.id) < 4.5) continue;
             if (tooClose(stx, stz, 10)) continue;
-            var useBauhinia = (sd + (sSide > 0 ? 1 : 0)) % 3 === 0;
+            var useBauhinia = (Math.floor(sd / 24) + (sSide > 0 ? 1 : 0)) % 3 === 0;
             var colChoice = useBauhinia
               ? bauhiniaCols[Math.floor(rand() * bauhiniaCols.length)]
               : (rand() > 0.45 ? banyanCols[Math.floor(rand() * banyanCols.length)] : trumpetCols[Math.floor(rand() * trumpetCols.length)]);
@@ -403,43 +524,50 @@
       }
     }
 
-    // 4. 古建群（郭氏大楼/永昌古庙/兴道书院）、镇政府、人民广场与道江路/迎宾路行道树
-    var civicRoads = ['daojiang', 'yingbin', 'xinghua', 'huxi', 'hudong'];
+    // 5. 道江西路、兴华路、迎宾路等主干道行道树（紫荆/黄花风铃木/榕树）
+    var civicRoads = ['daojiang_w', 'daojiang_mid', 'daojiang_e', 'yingbin', 'xinghua'];
     for (var cr = 0; cr < civicRoads.length; cr++) {
       var cRoad = Geo.getRoadById(civicRoads[cr]);
       if (!cRoad) continue;
-      var cPts = cRoad.points;
-      for (var cs = 0; cs < cPts.length - 1; cs++) {
-        var cax = cPts[cs][0], caz = cPts[cs][1];
-        var cbx = cPts[cs + 1][0], cbz = cPts[cs + 1][1];
-        var clen = Math.hypot(cbx - cax, cbz - caz);
-        var cux = (cbx - cax) / clen, cuz = (cbz - caz) / clen;
-        var cnx = -cuz, cnz = cux;
-        var offDist = cRoad.width * 0.5 + 2.2;
-        for (var cd = 24; cd <= clen - 24; cd += 34) {
-          var crx = cax + cux * cd;
-          var crz = caz + cuz * cd;
-          for (var cSide = -1; cSide <= 1; cSide += 2) {
-            var ctx = crx + cnx * cSide * offDist;
-            var ctz = crz + cnz * cSide * offDist;
-            if (isInWaterUnsafe(ctx, ctz)) continue;
-            if (Geo.isOccupied(ctx, ctz, 1.2, { allowShoulder: true })) continue;
-            if (distToRoadExclude(ctx, ctz, cRoad.id) < 4.5) continue;
-            if (tooClose(ctx, ctz, 11)) continue;
-            var colC = banyanCols[Math.floor(rand() * banyanCols.length)];
-            addTree('banyan', ctx, ctz, 2.5, 0.58, 2.8, 2.4, colC, 0x5c4736, 0.8);
+      var rPts = cRoad.points;
+      for (var rs = 0; rs < rPts.length - 1; rs++) {
+        var rax = rPts[rs][0], raz = rPts[rs][1];
+        var rbx = rPts[rs + 1][0], rbz = rPts[rs + 1][1];
+        var rlen = Math.hypot(rbx - rax, rbz - raz);
+        if (rlen < 24) continue;
+        var rux = (rbx - rax) / rlen, ruz = (rbz - raz) / rlen;
+        var rnx = -ruz, rnz = rux;
+        var offDist = cRoad.width * 0.5 + 2.0;
+        for (var rd = 20; rd <= rlen - 20; rd += 28) {
+          var rrx = rax + rux * rd;
+          var rrz = raz + ruz * rd;
+          for (var rSide = -1; rSide <= 1; rSide += 2) {
+            var rtx = rrx + rnx * rSide * offDist;
+            var rtz = rrz + rnz * rSide * offDist;
+            if (isInWaterUnsafe(rtx, rtz)) continue;
+            if (Geo.isOccupied(rtx, rtz, 1.1, { allowShoulder: true, allowLanduseTypes: ['park'] })) continue;
+            if (distToRoadExclude(rtx, rtz, cRoad.id) < 4.5) continue;
+            if (tooClose(rtx, rtz, 11)) continue;
+            var fRoll = rand();
+            if (fRoll < 0.25) {
+              addTree('cluster', rtx, rtz, 2.5, 0.52, 2.5, 2.3, bauhiniaCols[Math.floor(rand() * bauhiniaCols.length)], 0x5c4736, 0.75);
+            } else if (fRoll < 0.45) {
+              addTree('cluster', rtx, rtz, 2.5, 0.52, 2.5, 2.3, trumpetCols[Math.floor(rand() * trumpetCols.length)], 0x5c4736, 0.75);
+            } else {
+              addTree('banyan', rtx, rtz, 2.6, 0.6, 2.9, 2.4, banyanCols[Math.floor(rand() * banyanCols.length)], 0x5c4736, 0.75);
+            }
           }
         }
       }
     }
 
-    // 古建群与广场公园周边点缀大榕树
+    // 核心地标外围大榕树与木棉点缀（使用真实地标坐标）
     var spotCenters = [
-      { x: 120, z: 195, rMin: 56, rMax: 78, count: 10 }, // 郭氏大楼外围
-      { x: 195, z: 340, rMin: 30, rMax: 48, count: 6 },  // 永昌古庙周边
-      { x: 205, z: 135, rMin: 30, rMax: 45, count: 5 },  // 兴道书院周边
-      { x: -430, z: 365, rMin: 50, rMax: 72, count: 8 }, // 镇政府大院外围
-      { x: 825, z: 480, rMin: 58, rMax: 78, count: 10 }  // 人民广场周边
+      { x: 360, z: 42,  rMin: 48, rMax: 68, count: 8 },  // 郭氏大楼外围
+      { x: 340, z: 136, rMin: 28, rMax: 44, count: 6 },  // 永昌古庙周边
+      { x: 446, z: 28,  rMin: 28, rMax: 44, count: 5 },  // 兴道书院周边
+      { x: 126, z: 545, rMin: 42, rMax: 62, count: 8 },  // 镇政府大院外围
+      { x: 995, z: 395, rMin: 56, rMax: 74, count: 10 }  // 人民广场周边
     ];
     for (var sp = 0; sp < spotCenters.length; sp++) {
       var scSpec = spotCenters[sp];
@@ -449,70 +577,55 @@
         var sx2 = scSpec.x + Math.cos(ang) * rad;
         var sz2 = scSpec.z + Math.sin(ang) * rad;
         if (isInWaterUnsafe(sx2, sz2)) continue;
-        if (Geo.isOccupied(sx2, sz2, 2.0)) continue;
+        if (Geo.isOccupied(sx2, sz2, 1.8, { allowLanduseTypes: ['park'] })) continue;
         if (tooClose(sx2, sz2, 12)) continue;
-        var isKapok = sp <= 1 && rand() > 0.72;
+        var isKapok = sp <= 2 && rand() > 0.7;
         addTree(
           isKapok ? 'cluster' : 'banyan',
-          sx2,
-          sz2,
-          3.0,
-          0.78,
-          3.8,
-          3.0,
+          sx2, sz2,
+          3.0, 0.78, 3.8, 3.0,
           isKapok ? kapokCols[0] : banyanCols[Math.floor(rand() * banyanCols.length)],
-          0x584333,
-          0.8
+          0x584333, 0.8
         );
       }
     }
 
-    // 5. 铁山笔架峰及外围低丘森林植被
-    for (var fi = 0; fi < 1600; fi++) {
-      var fx = (rand() * 2 - 1) * 2820;
-      var fz = (rand() * 2 - 1) * 2820;
+    // 6. 铁山笔架峰及外围连绵群山亚热带林木（覆盖至 ±4800m 统一外边界）
+    for (var fi = 0; fi < 3200; fi++) {
+      var fx = (rand() * 2 - 1) * 4700;
+      var fz = (rand() * 2 - 1) * 4700;
       var gy = Geo.getGroundHeight(fx, fz);
-      if (gy < 6.5 || gy > 225) continue;
+      if (gy < 6.5 || gy > 280) continue;
       if (isInWaterUnsafe(fx, fz)) continue;
       if (Geo.isOccupied(fx, fz, 2.2)) continue;
-      if (tooClose(fx, fz, 16)) continue;
-      var fScale = 1.1 + rand() * 1.15;
+      if (tooClose(fx, fz, 26)) continue;
+      var fScale = 1.25 + rand() * 1.35;
       addTree(
         'cluster',
-        fx,
-        fz,
-        2.6 * fScale,
-        0.65 * fScale,
-        3.6 * fScale,
-        3.4 * fScale,
+        fx, fz,
+        2.7 * fScale, 0.68 * fScale, 4.0 * fScale, 3.6 * fScale,
         forestCols[Math.floor(rand() * forestCols.length)],
-        0x4c3a2b,
-        6.5
+        0x4c3a2b, 6.5
       );
     }
 
-    // 6. 外围农田水网 & 凤江北岸零星村落遮荫树
-    for (var oi = 0; oi < 420; oi++) {
-      var ox = (rand() * 2 - 1) * 2550;
-      var oz = (rand() * 2 - 1) * 2450;
-      if (Math.abs(ox) < 1350 && Math.abs(oz) < 1150) continue;
+    // 7. 外围水田水网 & 乡村聚落遮荫榕树（延展至 ±4400m）
+    for (var oi = 0; oi < 680; oi++) {
+      var ox = (rand() * 2 - 1) * 4350;
+      var oz = (rand() * 2 - 1) * 4350;
+      if (ox > -1650 && ox < 1950 && oz > -1250 && oz < 1750) continue;
       if (isInWaterUnsafe(ox, oz)) continue;
       if (Geo.isOccupied(ox, oz, 3.0)) continue;
-      if (tooClose(ox, oz, 28)) continue;
+      if (tooClose(ox, oz, 38)) continue;
       var ogy = Geo.getGroundHeight(ox, oz);
       if (ogy < 0.7 || ogy > 18) continue;
-      var oScale = 0.95 + rand() * 0.6;
+      var oScale = 1.0 + rand() * 0.65;
       addTree(
-        rand() > 0.45 ? 'banyan' : 'cluster',
-        ox,
-        oz,
-        2.8 * oScale,
-        0.72 * oScale,
-        3.5 * oScale,
-        2.9 * oScale,
+        rand() > 0.42 ? 'banyan' : 'cluster',
+        ox, oz,
+        2.9 * oScale, 0.75 * oScale, 3.8 * oScale, 3.0 * oScale,
         banyanCols[Math.floor(rand() * banyanCols.length)],
-        0x584333,
-        0.7
+        0x584333, 0.7
       );
     }
 
@@ -539,10 +652,10 @@
       vegGroup.add(inst);
     }
 
-    emitInstanced('veg_trunks', geos.trunk, trunkMat, trunks, true);
+    emitInstanced('veg_trunks', geos.trunk, trunkMat, trunks, false);
     emitInstanced('veg_banyan_crowns', geos.banyanCrown, foliageMat, banyans, true);
     emitInstanced('veg_willow_crowns', geos.willowCrown, foliageMat, willows, true);
-    emitInstanced('veg_cluster_crowns', geos.clusterCrown, foliageMat, clusters, true);
+    emitInstanced('veg_cluster_crowns', geos.clusterCrown, foliageMat, clusters, false);
     emitInstanced('veg_shrubs', geos.shrub, foliageMat, shrubs, false);
 
     group.add(vegGroup);
@@ -552,18 +665,25 @@
     var lightGroup = new THREE.Group();
     lightGroup.name = 'streetlights_and_lanterns';
 
-    var poleMat = new THREE.MeshStandardMaterial({ color: 0x4b5560, roughness: 0.45, metalness: 0.65 });
+    var poleMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5560,
+      roughness: 0.45,
+      metalness: 0.65,
+      vertexColors: false
+    });
     var bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff0cc,
       emissive: new THREE.Color(0xffbd59),
       emissiveIntensity: 0.05,
-      roughness: 0.25
+      roughness: 0.25,
+      vertexColors: false
     });
     var redLanternMat = new THREE.MeshStandardMaterial({
       color: 0xd93025,
       emissive: new THREE.Color(0xff5226),
       emissiveIntensity: 0.15,
-      roughness: 0.38
+      roughness: 0.38,
+      vertexColors: false
     });
 
     nightEmitters.emissiveMaterials.push(
@@ -581,35 +701,39 @@
       for (var i = 0; i < Geo.ROADS.length; i++) {
         var r = Geo.ROADS[i];
         if (r.id === skipId) continue;
+        var ab = r._aabb;
+        if (ab && (x < ab[0] || x > ab[2] || z < ab[1] || z > ab[3])) continue;
         var d = Geo.closestOnPolyline(x, z, r.points).dist - r.width * 0.5;
         if (d < best) best = d;
       }
       return best;
     }
 
-    var lampRoadIds = ['yanjiang', 'mianhu_ave', 'daojiang', 'yingbin', 'xinghua'];
+    var lampRoadIds = ['yanjiang', 'mianhu_ave', 'mianhu_ave_e', 'daojiang_w', 'daojiang_mid', 'daojiang_e', 'yingbin', 'xinghua', 'jingmian'];
     for (var ri = 0; ri < lampRoadIds.length; ri++) {
       var road = Geo.getRoadById(lampRoadIds[ri]);
       if (!road) continue;
       var pts = road.points;
-      var isAve = road.id === 'mianhu_ave';
-      var stepDist = isAve ? 42 : 46;
+      var isAve = road.hasMedian;
+      var stepDist = isAve ? 44 : 48;
 
       for (var s = 0; s < pts.length - 1; s++) {
         var ax = pts[s][0], az = pts[s][1];
         var bx = pts[s + 1][0], bz = pts[s + 1][1];
         var segLen = Math.hypot(bx - ax, bz - az);
+        if (segLen < 30) continue;
         var ux = (bx - ax) / segLen, uz = (bz - az) / segLen;
         var nx = -uz, nz = ux;
         var roadYaw = Math.atan2(ux, uz);
 
-        for (var d = 28; d <= segLen - 28; d += stepDist) {
+        for (var d = 24; d <= segLen - 24; d += stepDist) {
           var rx = ax + ux * d;
           var rz = az + uz * d;
+          if (Math.abs(rx) > 2200 || Math.abs(rz) > 2200) continue;
           if (distToNearestOtherRoad(rx, rz, road.id) < 12) continue;
 
           if (isAve) {
-            // 棉湖大道中央双臂路灯
+            // 棉湖大道/京棉公路中央双臂路灯
             var mgy = Geo.getGroundHeight(rx, rz) + 0.12;
             poles.push({ x: rx, y: mgy + 3.4, z: rz, rotY: roadYaw });
             for (var sgn = -1; sgn <= 1; sgn += 2) {
@@ -618,10 +742,10 @@
             }
           } else {
             var side = ((Math.floor(d / stepDist) + s) % 2 === 0) ? 1 : -1;
-            var off = road.width * 0.5 + 1.25;
+            var off = road.width * 0.5 + 1.15;
             var lx = rx + nx * side * off;
             var lz = rz + nz * side * off;
-            if (Geo.isOccupied(lx, lz, 0.3, { allowShoulder: true })) continue;
+            if (Geo.isOccupied(lx, lz, 0.25, { allowShoulder: true })) continue;
             var gy = Geo.getGroundHeight(lx, lz);
             if (gy < Geo.RIVER_WATER_Y + 0.8) continue;
             var inX = -nx * side, inZ = -nz * side;
@@ -634,37 +758,55 @@
       }
     }
 
-    // 南门大街与云湖滨湖灯笼串
-    var nanmen = Geo.getRoadById('nanmen');
-    if (nanmen) {
-      var nPts = nanmen.points;
-      for (var ns = 0; ns < nPts.length - 1; ns++) {
-        var nax = nPts[ns][0], naz = nPts[ns][1];
-        var nbx = nPts[ns + 1][0], nbz = nPts[ns + 1][1];
+    // 解放路与南门大街沿街灯笼点缀
+    var lanternRoads = ['jiefang', 'nanmen'];
+    for (var lri = 0; lri < lanternRoads.length; lri++) {
+      var lRoad = Geo.getRoadById(lanternRoads[lri]);
+      if (!lRoad) continue;
+      var lPts = lRoad.points;
+      for (var ns = 0; ns < lPts.length - 1; ns++) {
+        var nax = lPts[ns][0], naz = lPts[ns][1];
+        var nbx = lPts[ns + 1][0], nbz = lPts[ns + 1][1];
         var nLen = Math.hypot(nbx - nax, nbz - naz);
+        if (nLen < 16) continue;
         var nux = (nbx - nax) / nLen, nuz = (nbz - naz) / nLen;
         var nnx = -nuz, nnz = nux;
-        for (var nd = 18; nd <= nLen - 18; nd += 22) {
+        var offD = lRoad.width * 0.5 + 0.6;
+        for (var nd = 12; nd <= nLen - 12; nd += 20) {
           var nrx = nax + nux * nd;
           var nrz = naz + nuz * nd;
           for (var nSide = -1; nSide <= 1; nSide += 2) {
-            var nlx = nrx + nnx * nSide * 4.8;
-            var nlz = nrz + nnz * nSide * 4.8;
+            var nlx = nrx + nnx * nSide * offD;
+            var nlz = nrz + nnz * nSide * offD;
             var ngy = Geo.getGroundHeight(nlx, nlz);
-            lanterns.push({ x: nlx, y: ngy + 3.8, z: nlz, sc: 0.34 });
+            lanterns.push({ x: nlx, y: ngy + 3.6, z: nlz, sc: 0.30 });
           }
         }
       }
     }
 
-    // 云湖环湖红灯笼
-    var yPoly = Geo.YUNHU_POLY;
-    var ycx = Geo.YUNHU.center[0], ycz = Geo.YUNHU.center[1];
-    for (var yi = 0; yi < yPoly.length; yi += 4) {
-      var ylx = ycx + (yPoly[yi][0] - ycx) * 1.03;
-      var ylz = ycz + (yPoly[yi][1] - ycz) * 1.03;
+    // 云湖公园及环湖红灯笼
+    var yPoly = Geo.YUNHU.parkPoly;
+    for (var yi = 0; yi < yPoly.length - 1; yi += 2) {
+      var ylx = (yPoly[yi][0] + yPoly[yi + 1][0]) * 0.5;
+      var ylz = (yPoly[yi][1] + yPoly[yi + 1][1]) * 0.5;
+      if (Geo.isInYunhu(ylx, ylz, 0)) continue;
       var ygy = Math.max(Geo.getGroundHeight(ylx, ylz), 1.0);
-      lanterns.push({ x: ylx, y: ygy + 2.4, z: ylz, sc: 0.32 });
+      lanterns.push({ x: ylx, y: ygy + 2.5, z: ylz, sc: 0.32 });
+    }
+    var yOuter = Geo.YUNHU.outerPoly;
+    for (var yo = 0; yo < yOuter.length - 1; yo += 3) {
+      var ox = yOuter[yo][0], oz = yOuter[yo][1];
+      var ox2 = yOuter[yo + 1][0], oz2 = yOuter[yo + 1][1];
+      var mx = (ox + ox2) * 0.5, mz = (oz + oz2) * 0.5;
+      var dx = ox2 - ox, dz = oz2 - oz;
+      var len = Math.hypot(dx, dz) || 1;
+      var nx2 = -dz / len, nz2 = dx / len;
+      var out = Geo.isInYunhu(mx + nx2 * 4, mz + nz2 * 4, 0) ? -1 : 1;
+      var lx2 = mx + nx2 * out * 3.5;
+      var lz2 = mz + nz2 * out * 3.5;
+      var gy2 = Math.max(Geo.getGroundHeight(lx2, lz2), 0.9);
+      lanterns.push({ x: lx2, y: gy2 + 2.3, z: lz2, sc: 0.30 });
     }
 
     function buildMatrixInst(name, geo, mat, list, isBulb) {
@@ -686,21 +828,17 @@
       lightGroup.add(inst);
     }
 
-    buildMatrixInst('streetlight_poles', new THREE.CylinderGeometry(0.08, 0.12, 6.2, 7), poleMat, poles, false);
+    buildMatrixInst('streetlight_poles', new THREE.CylinderGeometry(0.08, 0.12, 6.2, 5, 1, true), poleMat, poles, false);
     buildMatrixInst('streetlight_arms', new THREE.BoxGeometry(0.10, 0.10, 1.35), poleMat, arms, false);
     buildMatrixInst('streetlight_bulbs', new THREE.BoxGeometry(0.42, 0.14, 0.68), bulbMat, bulbs, true);
-    buildMatrixInst('street_red_lanterns', new THREE.SphereGeometry(1.0, 8, 6), redLanternMat, lanterns, true);
+    buildMatrixInst('street_red_lanterns', new THREE.IcosahedronGeometry(1.0, 0), redLanternMat, lanterns, true);
 
-    // 关键夜景点光源（华灯初上模式启用，保持高效数量）
+    // 4 组关键夜景主灯光池（控制 PointLight 数量防止 SwiftShader 着色器编译与帧率停滞）
     var accentSpots = [
-      [ -420, 7.5, -345, 0xffaa50, 72 ], // 解放路西段
-      [ -140, 7.5, -315, 0xffaa50, 72 ], // 打铁街口
-      [   10, 7.5,  -80, 0xff8844, 65 ], // 南门大街
-      [  380, 6.5,  270, 0xffa855, 78 ], // 云湖常月亭
-      [  500, 7.5,  550, 0xffcf88, 90 ], // 棉湖大道中段
-      [  825, 9.0,  480, 0xffcf88, 95 ], // 人民广场
-      [ -680, 8.0, -400, 0xffaa55, 70 ], // 沿江老码头
-      [ -430, 8.5,  410, 0xffcf88, 80 ]  // 镇政府迎宾路
+      [  240,  7.5, -355, 0xffaa50, 120 ], // 解放路骑楼老街
+      [  360,  8.5,  260, 0xffa855, 130 ], // 云湖双古桥与永昌古庙
+      [  380,  9.0, 1372, 0xffcf88, 140 ], // 棉湖大道中段
+      [ -260, 14.0,  -50, 0xffc478, 130 ]  // 棉湖大桥桥面
     ];
     for (var ai2 = 0; ai2 < accentSpots.length; ai2++) {
       var sp = accentSpots[ai2];
@@ -750,7 +888,7 @@
     fillLight.position.set(-400, 320, -520);
     group.add(fillLight);
 
-    var fog = new THREE.FogExp2(0xdfd0bc, 0.00024);
+    var fog = new THREE.FogExp2(0xdfd0bc, 0.00017);
     if (scene) {
       scene.fog = fog;
       scene.background = new THREE.Color(0xdfd0bc);
@@ -768,7 +906,6 @@
       scene.add(group);
     }
 
-    // 三时段气象光影真值表（与 terrain-water.js 水面 uSunDir 严密同步）
     var TOD_CONFIGS = {
       afternoon: {
         sunDir: new THREE.Vector3(0.55, 0.42, 0.72).normalize(),
@@ -785,7 +922,7 @@
         skyGround: 0x8c8778,
         sunGlow: 0.80,
         fogColor: 0xe2cfb6,
-        fogDensity: 0.00022,
+        fogDensity: 0.00017,
         exposure: 1.08
       },
       daylight: {
@@ -803,7 +940,7 @@
         skyGround: 0x878d82,
         sunGlow: 0.55,
         fogColor: 0xcde2f3,
-        fogDensity: 0.00017,
+        fogDensity: 0.00014,
         exposure: 1.04
       },
       dusk: {
@@ -821,7 +958,7 @@
         skyGround: 0x2e2a38,
         sunGlow: 1.05,
         fogColor: 0x4a3d52,
-        fogDensity: 0.00030,
+        fogDensity: 0.00023,
         exposure: 1.14
       }
     };
@@ -829,14 +966,12 @@
     var currentTod = null;
     var activeSunDir = TOD_CONFIGS.afternoon.sunDir.clone();
 
-    // 纹素对齐计算复用临时向量，避免每帧 GC
     var _up = new THREE.Vector3(0, 1, 0);
     var _lightRight = new THREE.Vector3();
     var _lightUp = new THREE.Vector3();
     var _focusVec = new THREE.Vector3();
 
     function snapShadowToFocus(fx, fz) {
-      // 1100m 正交视域 / 2048px
       var texelSize = 1100.0 / 2048.0;
       _lightRight.crossVectors(_up, activeSunDir).normalize();
       _lightUp.crossVectors(activeSunDir, _lightRight).normalize();
@@ -845,7 +980,6 @@
       var uCoord = Math.round(_focusVec.dot(_lightRight) / texelSize) * texelSize;
       var vCoord = Math.round(_focusVec.dot(_lightUp) / texelSize) * texelSize;
 
-      // 从光空间偏移重建贴近原点的水平投影锚点
       var sx = _lightRight.x * uCoord + _lightUp.x * vCoord;
       var sy = _lightRight.y * uCoord + _lightUp.y * vCoord;
       var sz = _lightRight.z * uCoord + _lightUp.z * vCoord;
@@ -895,15 +1029,15 @@
     }
 
     applyTimeOfDay((context && context.timeOfDay) || 'afternoon', context && context.renderer);
-    snapShadowToFocus(120, 40);
+    snapShadowToFocus(320, 120);
 
     function update(time, dt, state) {
       var tod = state && state.timeOfDay ? state.timeOfDay : 'afternoon';
       if (tod !== currentTod) {
         applyTimeOfDay(tod, state && state.renderer);
       }
-      var fx = state && state.shadowFocus ? state.shadowFocus[0] : 120;
-      var fz = state && state.shadowFocus ? state.shadowFocus[2] : 40;
+      var fx = state && state.shadowFocus ? state.shadowFocus[0] : 320;
+      var fz = state && state.shadowFocus ? state.shadowFocus[2] : 120;
       snapShadowToFocus(fx, fz);
     }
 
