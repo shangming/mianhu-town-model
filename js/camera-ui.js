@@ -100,6 +100,7 @@
 
     var mode = 'orbit';
     var activePresetId = 'overview';
+    var roamPoseLocked = false;
 
     var orbitTarget = new THREE.Vector3();
     var desiredTarget = new THREE.Vector3();
@@ -133,7 +134,7 @@
       var dx = pos.x - tgt.x;
       var dy = pos.y - tgt.y;
       var dz = pos.z - tgt.z;
-      var d = Math.max(25, Math.min(3600, Math.hypot(dx, dy, dz)));
+      var d = Math.max(6, Math.min(3600, Math.hypot(dx, dy, dz)));
       distance = d;
       desiredDistance = d;
       theta = Math.atan2(dx, dz);
@@ -243,7 +244,7 @@
       var x = orbitTarget.x + distance * sinPhi * Math.sin(theta);
       var y = orbitTarget.y + distance * Math.cos(phi);
       var z = orbitTarget.z + distance * sinPhi * Math.cos(theta);
-      var minGroundY = getFloorSurfaceY(x, z, y) + 1.8;
+      var minGroundY = getFloorSurfaceY(x, z, y) + 1.4;
       if (y < minGroundY) y = minGroundY;
       camera.position.set(x, y, z);
       camera.lookAt(orbitTarget);
@@ -331,6 +332,7 @@
       var preset = Geo.PRESETS[presetId];
       if (!preset) return false;
       flyAnim = null;
+      roamPoseLocked = false;
       activePresetId = preset.id;
       mode = preset.mode === 'roam' ? 'roam' : 'orbit';
 
@@ -371,6 +373,7 @@
       }
 
       activePresetId = presetId || '';
+      roamPoseLocked = false;
       mode = targetMode;
       flyAnim = {
         elapsed: 0,
@@ -393,6 +396,7 @@
 
     function toggleRoamMode() {
       flyAnim = null;
+      roamPoseLocked = false;
       if (mode === 'orbit') {
         var startPos = camera.position.clone();
         if (startPos.y > 140) {
@@ -512,9 +516,10 @@
         else if (e.deltaMode === 2) delta *= 240;
 
         if (mode === 'orbit') {
-          desiredDistance = Geo.clamp(desiredDistance * Math.exp(delta * 0.0011), 25, 3600);
+          desiredDistance = Geo.clamp(desiredDistance * Math.exp(delta * 0.0011), 6, 3600);
         } else {
           // 漫游模式下滚轮沿视线微移前后
+          roamPoseLocked = false;
           var cosP = Math.cos(roamPitch);
           var step = -delta * 0.04;
           roamPos.x += -Math.sin(roamYaw) * cosP * step;
@@ -593,13 +598,13 @@
     if (btnZoomIn) {
       btnZoomIn.addEventListener('click', function () {
         flyAnim = null;
-        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 0.76, 25, 3600);
+        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 0.76, 6, 3600);
       });
     }
     if (btnZoomOut) {
       btnZoomOut.addEventListener('click', function () {
         flyAnim = null;
-        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 1.32, 25, 3600);
+        if (mode === 'orbit') desiredDistance = Geo.clamp(desiredDistance * 1.32, 6, 3600);
       });
     }
     if (btnReset) {
@@ -666,13 +671,31 @@
         return;
       }
       var gy = Geo.getGroundHeight(lm.x, lm.z);
-      var span = Math.max(lm.halfW, lm.halfD, 25);
-      var dist = Math.max(85, span * 2.45);
+      var span = Math.max(lm.halfW || 20, lm.halfD || 20);
+      var dist = span >= 45
+        ? Geo.clamp(span * 1.35, 65, 110)
+        : Math.max(28, span * 1.45);
       var viewYaw = lm.rotationY != null ? lm.rotationY : 0;
-      var camX = lm.x + Math.sin(viewYaw - 0.45) * dist * 0.85;
-      var camZ = lm.z + Math.cos(viewYaw - 0.45) * dist * 0.85;
-      var camY = gy + Math.max(36, lm.heightHint * 2.1, span * 0.65);
-      flyToPose([camX, camY, camZ], [lm.x, gy + lm.heightHint * 0.4, lm.z], 'orbit', lm.preset || '');
+      var azimOff = -0.38;
+      var camY = gy + Math.max(14, lm.heightHint * 1.25, dist * 0.36);
+      var tgtY = gy + Math.min(lm.heightHint * 0.42, 10);
+
+      // 针对周围高密合围的洪氏爱祖祠 (L5) 与礼拜堂花果寺 (L6)，抬高机位并沿开阔来向街巷取景，防止穿入邻近屋面/骑楼
+      if (lm.id === 'hong_ancestral') {
+        azimOff = -0.14;
+        dist = Math.max(30, span * 1.45);
+        camY = gy + Math.max(18, lm.heightHint * 1.85);
+        tgtY = gy + lm.heightHint * 0.45;
+      } else if (lm.id === 'chapel_huaguo') {
+        azimOff = 0.04;
+        dist = Math.max(30, span * 1.55);
+        camY = gy + Math.max(15, lm.heightHint * 1.40);
+        tgtY = gy + lm.heightHint * 0.45;
+      }
+
+      var camX = lm.x + Math.sin(viewYaw + azimOff) * dist * 0.88;
+      var camZ = lm.z + Math.cos(viewYaw + azimOff) * dist * 0.88;
+      flyToPose([camX, camY, camZ], [lm.x, tgtY, lm.z], 'orbit', lm.preset || '');
     }
 
     // -------------------------------------------------------------------------
@@ -1186,6 +1209,7 @@
         if (keysPressed.KeyQ || keysPressed.KeyC) moveU -= 1;
 
         if (moveF !== 0 || moveR !== 0 || moveU !== 0) {
+          roamPoseLocked = false;
           var hLen = Math.hypot(moveF, moveR);
           if (hLen > 0) {
             moveF /= hLen;
@@ -1218,7 +1242,7 @@
             if (roamPos.y > 160) roamPos.y = 160;
             resolveRoamCollisions(roamPos);
           }
-        } else {
+        } else if (!roamPoseLocked) {
           resolveRoamCollisions(roamPos);
         }
         applyRoamTransform();
@@ -1264,6 +1288,52 @@
       ];
     }
 
+    function isValidVec3Array(arr) {
+      return (
+        arr &&
+        typeof arr.length === 'number' &&
+        arr.length >= 3 &&
+        Number.isFinite(arr[0]) &&
+        Number.isFinite(arr[1]) &&
+        Number.isFinite(arr[2])
+      );
+    }
+
+    function setCameraPose(posArr, tgtArr, modeOpt) {
+      if (!isValidVec3Array(posArr) || !isValidVec3Array(tgtArr)) {
+        return { ok: false };
+      }
+      if (modeOpt != null && modeOpt !== 'orbit' && modeOpt !== 'roam') {
+        return { ok: false };
+      }
+      flyAnim = null;
+      activePresetId = '';
+      mode = modeOpt === 'roam' ? 'roam' : 'orbit';
+
+      var pos = new THREE.Vector3(posArr[0], posArr[1], posArr[2]);
+      var tgt = new THREE.Vector3(tgtArr[0], tgtArr[1], tgtArr[2]);
+      if (pos.distanceToSquared(tgt) < 1e-4) {
+        tgt.z -= 1.0;
+      }
+
+      if (mode === 'roam') {
+        roamPoseLocked = true;
+        syncRoamFromLook(pos, tgt);
+        applyRoamTransform();
+      } else {
+        roamPoseLocked = false;
+        syncOrbitSphericalFromCamera(pos, tgt);
+        applyOrbitTransform();
+      }
+      syncModeAndPresetUI();
+      updateHudWidgets();
+      updateProjectedOverlays();
+      return {
+        ok: true,
+        cameraState: getCameraState()
+      };
+    }
+
     // 初始化默认视角（在所有 DOM 池、投影向量与迷你地图初始化完成后执行）
     setPresetImmediate('overview');
     updateHudWidgets();
@@ -1274,6 +1344,7 @@
       getShadowFocus: getShadowFocus,
       flyToPreset: flyToPreset,
       setPresetImmediate: setPresetImmediate,
+      setCameraPose: setCameraPose,
       syncTimeOfDayUI: syncTimeOfDayUI
     };
   }

@@ -32,7 +32,9 @@
     var state = {
       timeOfDay: 'afternoon',
       renderer: renderer,
-      shadowFocus: [320, 8, 120]
+      shadowFocus: [320, 8, 120],
+      cameraDistance: 1600,
+      isRoam: false
     };
 
     var context = {
@@ -110,6 +112,15 @@
       }
     }
 
+    function syncCameraStateToAppState() {
+      state.shadowFocus = cameraUI.getShadowFocus();
+      var cs = cameraUI.getCameraState();
+      if (cs) {
+        state.cameraDistance = cs.distance;
+        state.isRoam = cs.mode === 'roam';
+      }
+    }
+
     function setTimeOfDay(mode) {
       if (mode !== 'afternoon' && mode !== 'daylight' && mode !== 'dusk') {
         return false;
@@ -120,6 +131,7 @@
       if (envRes && typeof envRes.applyTimeOfDay === 'function') {
         envRes.applyTimeOfDay(mode, renderer);
       }
+      syncCameraStateToAppState();
       for (var i = 0; i < updaters.length; i++) {
         updaters[i](elapsedTime, 0, state);
       }
@@ -168,7 +180,7 @@
     var elapsedTime = 0;
     applyNightEmitters(state.timeOfDay);
     cameraUI.syncTimeOfDayUI(state.timeOfDay);
-    state.shadowFocus = cameraUI.getShadowFocus();
+    syncCameraStateToAppState();
     for (var ui = 0; ui < updaters.length; ui++) {
       updaters[ui](0, 0.016, state);
     }
@@ -178,6 +190,8 @@
     var _projScreenMat = new THREE.Matrix4();
     var _frustum = new THREE.Frustum();
     var _tmpBox = new THREE.Box3();
+    var _boxCenter = new THREE.Vector3();
+    var _boxSize = new THREE.Vector3();
     var _corner = new THREE.Vector3();
 
     var debugApi = {
@@ -220,13 +234,115 @@
       setPresetImmediate: function (presetId) {
         var ok = cameraUI.setPresetImmediate(presetId);
         if (ok) {
-          state.shadowFocus = cameraUI.getShadowFocus();
+          syncCameraStateToAppState();
           for (var i = 0; i < updaters.length; i++) {
             updaters[i](elapsedTime, 0, state);
           }
           renderer.render(scene, camera);
         }
         return ok;
+      },
+      setCameraPose: function (posArr, tgtArr, modeOpt) {
+        if (!cameraUI || typeof cameraUI.setCameraPose !== 'function') {
+          return { ok: false };
+        }
+        var res = cameraUI.setCameraPose(posArr, tgtArr, modeOpt);
+        if (!res || !res.ok) {
+          return { ok: false };
+        }
+        syncCameraStateToAppState();
+        for (var i = 0; i < updaters.length; i++) {
+          updaters[i](elapsedTime, 0, state);
+        }
+        renderer.render(scene, camera);
+        return {
+          ok: true,
+          cameraState: res.cameraState
+        };
+      },
+      focusLandmarkImmediate: function (id, distOpt, azimOffsetOpt, elevOpt) {
+        if (!id) return { ok: false };
+        var lm = Geo.getLandmarkById(id);
+        var obj = context.landmarkers ? context.landmarkers[id] : null;
+        if (!lm && !obj) {
+          return { ok: false };
+        }
+
+        if (id === 'tieshan_peak') {
+          var tX = lm ? lm.x : 3150;
+          var tZ = lm ? lm.z : 3450;
+          var tPos = [220, 135, -120];
+          var tTgt = [tX, 165, tZ];
+          if (distOpt != null && Number.isFinite(distOpt)) {
+            var tDist = Geo.clamp(distOpt, 50, 4800);
+            var tAzim = (lm && lm.rotationY != null ? lm.rotationY : Math.PI * 0.25) +
+              (azimOffsetOpt != null && Number.isFinite(azimOffsetOpt) ? azimOffsetOpt : -0.35);
+            var tElev = elevOpt != null && Number.isFinite(elevOpt) ? Geo.clamp(elevOpt, 0.08, 1.35) : 0.38;
+            var tHoriz = tDist * Math.cos(tElev);
+            tPos = [
+              tX - Math.sin(tAzim) * tHoriz,
+              Math.max(165 + tDist * Math.sin(tElev), 120),
+              tZ - Math.cos(tAzim) * tHoriz
+            ];
+          }
+          var tPose = debugApi.setCameraPose(tPos, tTgt, 'orbit');
+          return tPose && tPose.ok ? { ok: true, id: id, cameraState: tPose.cameraState } : { ok: false };
+        }
+
+        var cx, cy, cz, span;
+        _tmpBox.makeEmpty();
+        if (obj) {
+          obj.updateWorldMatrix(true, true);
+          _tmpBox.setFromObject(obj);
+        }
+        if (lm) {
+          cx = lm.x;
+          cz = lm.z;
+          var gy = Geo.getGroundHeight(cx, cz);
+          var hHint = lm.heightHint || (!_tmpBox.isEmpty() ? (_tmpBox.max.y - _tmpBox.min.y) : 10);
+          cy = gy + Math.min(hHint * 0.42, 12);
+          span = Math.max(lm.halfW || 20, lm.halfD || 20);
+        } else {
+          if (_tmpBox.isEmpty()) return { ok: false };
+          _tmpBox.getCenter(_boxCenter);
+          _tmpBox.getSize(_boxSize);
+          cx = _boxCenter.x;
+          cz = _boxCenter.z;
+          cy = Math.max(Geo.getGroundHeight(cx, cz) + 2.0, _boxCenter.y);
+          span = Math.max(_boxSize.x, _boxSize.z, 24) * 0.5;
+        }
+
+        var dist;
+        if (distOpt != null && Number.isFinite(distOpt)) {
+          dist = Geo.clamp(distOpt, 6, 3600);
+        } else if (span >= 50) {
+          dist = Geo.clamp(span * 1.35, 75, 130);
+        } else if (span >= 32) {
+          dist = Geo.clamp(span * 1.48, 45, 70);
+        } else {
+          dist = Geo.clamp(span * 1.55, 28, 45);
+        }
+
+        var baseYaw = (lm && lm.rotationY != null) ? lm.rotationY : (id === 'mianhu_bridge' ? 1.10 : 0.35);
+        var azimOffset = (azimOffsetOpt != null && Number.isFinite(azimOffsetOpt)) ? azimOffsetOpt : -0.35;
+        var elev = (elevOpt != null && Number.isFinite(elevOpt)) ? Geo.clamp(elevOpt, 0.08, 1.35) : 0.38;
+        var viewYaw = baseYaw + azimOffset;
+
+        var horiz = dist * Math.cos(elev);
+        var camX = cx + Math.sin(viewYaw) * horiz;
+        var camZ = cz + Math.cos(viewYaw) * horiz;
+        var minSafeY = Math.max(Geo.getGroundHeight(camX, camZ), Geo.RIVER_WATER_Y, Geo.YUNHU.waterY) + 2.2;
+        var camY = Math.max(cy + dist * Math.sin(elev), minSafeY);
+
+        var poseRes = debugApi.setCameraPose([camX, camY, camZ], [cx, cy, cz], 'orbit');
+        if (!poseRes || !poseRes.ok) {
+          return { ok: false };
+        }
+        return {
+          ok: true,
+          id: id,
+          cameraState: poseRes.cameraState
+        };
       },
       setTimeOfDay: function (mode) {
         return setTimeOfDay(mode);
@@ -317,7 +433,7 @@
       elapsedTime += dt;
 
       cameraUI.update(dt);
-      state.shadowFocus = cameraUI.getShadowFocus();
+      syncCameraStateToAppState();
 
       for (var i = 0; i < updaters.length; i++) {
         updaters[i](elapsedTime, dt, state);

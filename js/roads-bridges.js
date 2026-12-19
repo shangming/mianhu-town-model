@@ -455,9 +455,252 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 1B. 主城区花岗岩人行道与路缘石（严格净空避让桥跨、路口、地标与骑楼柱廊）
+  // ---------------------------------------------------------------------------
+  function buildUrbanSidewalksAndCurbs(THREE, Geo, sidewalkBucket, curbBucket) {
+    var specs = {
+      jiefang:    { inner: 4.75, outer: 5.30, isCurbDrain: true },
+      nanmen:     { inner: 3.75, outer: 5.05, isCurbDrain: false },
+      hubin_w:    { inner: 4.50, outer: 6.30, isCurbDrain: false },
+      daojiang_w: { inner: 8.00, outer: 10.00, isCurbDrain: false },
+      yingbin:    { inner: 7.00, outer: 9.00, isCurbDrain: false },
+      xinghua:    { inner: 7.50, outer: 9.50, isCurbDrain: false },
+      mianhu_ave: { inner: 14.00, outer: 16.20, isCurbDrain: false }
+    };
+
+    // 预计算主路交叉口圆盘范围
+    var nodeMap = new Map();
+    for (var ri = 0; ri < Geo.ROADS.length; ri++) {
+      var rd = Geo.ROADS[ri];
+      if (rd.isBridge) continue;
+      for (var pi = 0; pi < rd.points.length; pi++) {
+        var pt = rd.points[pi];
+        var key = pt[0] + ',' + pt[1];
+        if (!nodeMap.has(key)) nodeMap.set(key, { x: pt[0], z: pt[1], count: 0, maxW: 0 });
+        var ent = nodeMap.get(key);
+        ent.count++;
+        if (rd.width > ent.maxW) ent.maxW = rd.width;
+      }
+    }
+    var junctions = [];
+    nodeMap.forEach(function (ent) {
+      if (ent.count >= 2) junctions.push({ x: ent.x, z: ent.z, r: ent.maxW * 0.5 + 2.8 });
+    });
+
+    // 预计算桥跨与引道列表
+    var bridgeRoads = [];
+    for (var bi = 0; bi < Geo.ROADS.length; bi++) {
+      if (Geo.ROADS[bi].isBridge) bridgeRoads.push(Geo.ROADS[bi]);
+    }
+
+    // 预计算非山体地标 OBB 列表
+    var lmObbs = [];
+    for (var li = 0; li < Geo.LANDMARKS.length; li++) {
+      var lm = Geo.LANDMARKS[li];
+      if (lm.category === 'mountain') continue;
+      lmObbs.push(lm);
+    }
+
+    // 预计算次级街巷 AABB，快速排除街巷交汇口
+    var minorList = [];
+    var minors = Geo.OSM_MINOR_ROADS || [];
+    for (var mi = 0; mi < minors.length; mi++) {
+      var mr = minors[mi];
+      if (mr.br || !mr.pts || mr.pts.length < 2) continue;
+      var minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (var mp = 0; mp < mr.pts.length; mp++) {
+        var px = mr.pts[mp][0], pz = mr.pts[mp][1];
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      var hwM = mr._halfW || (mr.width ? mr.width * 0.5 : 2.3);
+      minorList.push({ pts: mr.pts, hw: hwM, aabb: [minX - 6, minZ - 6, maxX + 6, maxZ + 6] });
+    }
+
+    function isSidewalkClear(px, pz, roadId) {
+      // 主城区核心及棉湖大道城市段范围
+      if (px < -870 || px > 1420 || pz < -620 || pz > 1450) return false;
+      if (roadId === 'mianhu_ave' && px < -840) return false;
+
+      // 1) 跳过水域（榕江南河、云湖、湖东溪流）
+      var rInfo = Geo.getRiverInfo(px, pz);
+      if (rInfo.inside || rInfo.signedDist < 7.0) return false;
+      if (Geo.isInYunhu(px, pz, 1.5)) return false;
+      if (Geo.getCanalDistance(px, pz) < Geo.CANAL_HALF_WIDTH + 1.8) return false;
+
+      // 2) 跳过桥梁及引道
+      for (var b = 0; b < bridgeRoads.length; b++) {
+        var br = bridgeRoads[b];
+        var ab = br._aabb;
+        if (ab && (px < ab[0] || px > ab[2] || pz < ab[1] || pz > ab[3])) continue;
+        var brClr = br.width * 0.5 + (br.isCreekBridge ? 4.5 : 8.5);
+        if (Geo.closestOnPolyline(px, pz, br.points).dist < brClr) return false;
+      }
+
+      // 3) 跳过主路交叉口圆盘与其它主路路面
+      for (var j = 0; j < junctions.length; j++) {
+        var jc = junctions[j];
+        if (Math.hypot(px - jc.x, pz - jc.z) < jc.r) return false;
+      }
+      for (var o = 0; o < Geo.ROADS.length; o++) {
+        var ord = Geo.ROADS[o];
+        if (ord.id === roadId || ord.isBridge) continue;
+        var oab = ord._aabb;
+        if (oab && (px < oab[0] || px > oab[2] || pz < oab[1] || pz > oab[3])) continue;
+        if (Geo.closestOnPolyline(px, pz, ord.points).dist < ord.width * 0.5 + 0.5) return false;
+      }
+
+      // 4) 跳过支路街巷交汇口
+      for (var m = 0; m < minorList.length; m++) {
+        var ml = minorList[m];
+        if (px < ml.aabb[0] || px > ml.aabb[2] || pz < ml.aabb[1] || pz > ml.aabb[3]) continue;
+        if (Geo.closestOnPolyline(px, pz, ml.pts).dist < ml.hw + 0.45) return false;
+      }
+
+      // 5) 跳过地标 OBB 占用（等效 isOccupied(..., 0.2, { allowShoulder: false }) 地标台基部分）
+      for (var l = 0; l < lmObbs.length; l++) {
+        var lm = lmObbs[l];
+        var lab = lm._aabb;
+        if (px < lab[0] || px > lab[2] || pz < lab[1] || pz > lab[3]) continue;
+        var dx = px - lm.x;
+        var dz = pz - lm.z;
+        var lx = dx * lm._cosNeg - dz * lm._sinNeg;
+        var lz = dx * lm._sinNeg + dz * lm._cosNeg;
+        if (Math.abs(lx) < lm.halfW + 0.25 && Math.abs(lz) < lm.halfD + 0.25) return false;
+      }
+
+      // 6) 跳过沿江老码头与南门大街北口石牌坊柱墩（覆盖 ±4.85m 外柱基座）
+      if (Math.hypot(px - 55, pz - (-295)) < 18.0) return false;
+      if (roadId === 'nanmen' && Math.hypot(px - 249.7, pz - (-342.0)) < 5.5) return false;
+
+      return true;
+    }
+
+    function emitSidewalkStrip(bucket, runPts, roadHw, innerOff, outerOff, yOffsetAboveRoad, tierOff, skirtDrop) {
+      if (runPts.length < 2) return;
+      var pos = [];
+      var uvs = [];
+      var idx = [];
+      var stripW = Math.max(0.15, outerOff - innerOff);
+
+      for (var i = 0; i < runPts.length; i++) {
+        var st = runPts[i];
+        var lx = st.x + st.nx * roadHw;
+        var lz = st.z + st.nz * roadHw;
+        var rx = st.x - st.nx * roadHw;
+        var rz = st.z - st.nz * roadHw;
+        var yC = Geo.getGroundHeight(st.x, st.z);
+        var yMidRoad = (Math.max(yC, Geo.getGroundHeight(lx, lz)) + Math.max(yC, Geo.getGroundHeight(rx, rz))) * 0.5 + tierOff;
+
+        var inX = st.x + st.nx * st.side * innerOff;
+        var inZ = st.z + st.nz * st.side * innerOff;
+        var outX = st.x + st.nx * st.side * outerOff;
+        var outZ = st.z + st.nz * st.side * outerOff;
+        var yTop = Math.max(yMidRoad + yOffsetAboveRoad, Geo.getGroundHeight(outX, outZ) + 0.07);
+        var yBot = yTop - skirtDrop;
+
+        pos.push(
+          inX, yBot, inZ,
+          inX, yTop, inZ,
+          outX, yTop, outZ,
+          outX, yBot, outZ
+        );
+        var vCoord = st.dist / 2.2;
+        var uMax = Math.max(0.4, stripW / 1.4);
+        uvs.push(
+          0, vCoord,
+          0, vCoord,
+          uMax, vCoord,
+          uMax, vCoord
+        );
+
+        if (i < runPts.length - 1) {
+          var b0 = i * 4;
+          var b1 = (i + 1) * 4;
+          if (st.side > 0) {
+            idx.push(b0 + 1, b1 + 1, b0 + 2, b0 + 2, b1 + 1, b1 + 2);
+            idx.push(b0 + 0, b1 + 0, b0 + 1, b0 + 1, b1 + 0, b1 + 1);
+            idx.push(b0 + 2, b1 + 2, b0 + 3, b0 + 3, b1 + 2, b1 + 3);
+          } else {
+            idx.push(b0 + 2, b1 + 2, b0 + 1, b0 + 1, b1 + 2, b1 + 1);
+            idx.push(b0 + 1, b1 + 1, b0 + 0, b0 + 0, b1 + 1, b1 + 0);
+            idx.push(b0 + 3, b1 + 3, b0 + 2, b0 + 2, b1 + 3, b1 + 2);
+          }
+        }
+      }
+
+      // 两端封口避免悬空切面
+      var lastB = (runPts.length - 1) * 4;
+      if (runPts[0].side > 0) {
+        idx.push(0, 1, 2, 0, 2, 3);
+        idx.push(lastB + 2, lastB + 1, lastB + 0, lastB + 3, lastB + 2, lastB + 0);
+      } else {
+        idx.push(2, 1, 0, 3, 2, 0);
+        idx.push(lastB + 0, lastB + 1, lastB + 2, lastB + 0, lastB + 2, lastB + 3);
+      }
+
+      var tempGeo = new THREE.BufferGeometry();
+      tempGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      tempGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      tempGeo.setIndex(idx);
+      tempGeo.computeVertexNormals();
+      appendGeometryTransformed(bucket, tempGeo, 0, 0, 0, 0);
+    }
+
+    var targetIds = Object.keys(specs);
+    for (var ti = 0; ti < targetIds.length; ti++) {
+      var rId = targetIds[ti];
+      var road = Geo.getRoadById(rId);
+      if (!road || road.isBridge) continue;
+
+      var spec = specs[rId];
+      var pts = subdividePolyline(road.points, 5.0);
+      var norms = computePointNormals(pts);
+      var roadHw = road.width * 0.5;
+      var tierOff = getTierOffset(road.tier);
+      var curbW = spec.isCurbDrain ? 0.17 : 0.22;
+
+      for (var side = -1; side <= 1; side += 2) {
+        var run = [];
+        for (var k = 0; k < pts.length; k++) {
+          var p = pts[k];
+          var nm = norms[k];
+          var midOff = (spec.inner + spec.outer) * 0.5;
+          var cx = p.x + nm.x * side * midOff;
+          var cz = p.z + nm.z * side * midOff;
+          var inCheckX = p.x + nm.x * side * (spec.inner + 0.12);
+          var inCheckZ = p.z + nm.z * side * (spec.inner + 0.12);
+          var outCheckX = p.x + nm.x * side * (spec.outer - 0.08);
+          var outCheckZ = p.z + nm.z * side * (spec.outer - 0.08);
+
+          var ok = isSidewalkClear(cx, cz, rId) &&
+                   isSidewalkClear(inCheckX, inCheckZ, rId) &&
+                   isSidewalkClear(outCheckX, outCheckZ, rId);
+
+          if (ok) {
+            run.push({ x: p.x, z: p.z, dist: p.dist, nx: nm.x, nz: nm.z, side: side });
+          } else {
+            if (run.length >= 2) {
+              emitSidewalkStrip(curbBucket, run, roadHw, spec.inner, spec.inner + curbW, 0.115, tierOff, 0.26);
+              emitSidewalkStrip(sidewalkBucket, run, roadHw, spec.inner + curbW - 0.02, spec.outer, spec.isCurbDrain ? 0.075 : 0.095, tierOff, 0.24);
+            }
+            run = [];
+          }
+        }
+        if (run.length >= 2) {
+          emitSidewalkStrip(curbBucket, run, roadHw, spec.inner, spec.inner + curbW, 0.115, tierOff, 0.26);
+          emitSidewalkStrip(sidewalkBucket, run, roadHw, spec.inner + curbW - 0.02, spec.outer, spec.isCurbDrain ? 0.075 : 0.095, tierOff, 0.24);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 2. 跨江公路大桥（棉湖大桥 & 棉湖大道西跨江大桥，遵循 portalAtStart/portalAtEnd）
   // ---------------------------------------------------------------------------
-  function buildHighwayBridge(THREE, Geo, road, deckBucket, concreteBucket, metalBucket, bulbBucket, colliders, nightEmitters) {
+  function buildHighwayBridge(THREE, Geo, road, deckBucket, concreteBucket, graniteBucket, metalBucket, bulbBucket, colliders, nightEmitters) {
     var pts = road.points;
     var sStart = road.spanStartIdx != null ? road.spanStartIdx : 1;
     var sEnd = road.spanEndIdx != null ? road.spanEndIdx : 2;
@@ -566,10 +809,10 @@
     boxGeo.computeVertexNormals();
     appendGeometryTransformed(concreteBucket, boxGeo, 0, 0, 0, 0);
 
-    // B. 防撞护栏与钢管扶手 + 分节碰撞体
+    // B. 防撞护栏、分段立柱、双层圆管扶手与桥面伸缩缝 + 分节碰撞体
     var guardOffset = hw + 0.25;
     for (var side = -1; side <= 1; side += 2) {
-      var gPos = [], gIdx = [], rPos = [], rIdx = [];
+      var gPos = [], gIdx = [];
       for (var k = 0; k < stations.length; k++) {
         var st2 = stations[k];
         var nm2 = normals[k];
@@ -581,14 +824,8 @@
         gPos.push(
           gx - outX, st2.y, gz - outZ,
           gx + outX, st2.y, gz + outZ,
-          gx + outX, st2.y + 0.65, gz + outZ,
-          gx - outX, st2.y + 0.65, gz - outZ
-        );
-        rPos.push(
-          gx - outX * 0.5, st2.y + 0.92, gz - outZ * 0.5,
-          gx + outX * 0.5, st2.y + 0.92, gz + outZ * 0.5,
-          gx + outX * 0.5, st2.y + 1.04, gz + outZ * 0.5,
-          gx - outX * 0.5, st2.y + 1.04, gz - outZ * 0.5
+          gx + outX, st2.y + 0.62, gz + outZ,
+          gx - outX, st2.y + 0.62, gz - outZ
         );
         if (k < stations.length - 1) {
           var gb = k * 4, gn = (k + 1) * 4;
@@ -596,16 +833,10 @@
             gIdx.push(gb + 3, gb + 2, gn + 3, gb + 2, gn + 2, gn + 3);
             gIdx.push(gb + 0, gb + 3, gn + 0, gb + 3, gn + 3, gn + 0);
             gIdx.push(gb + 2, gb + 1, gn + 2, gb + 1, gn + 1, gn + 2);
-            rIdx.push(gb + 3, gb + 2, gn + 3, gb + 2, gn + 2, gn + 3);
-            rIdx.push(gb + 0, gb + 3, gn + 0, gb + 3, gn + 3, gn + 0);
-            rIdx.push(gb + 2, gb + 1, gn + 2, gb + 1, gn + 1, gn + 2);
           } else {
             gIdx.push(gb + 2, gb + 3, gn + 2, gb + 3, gn + 3, gn + 2);
             gIdx.push(gb + 3, gb + 0, gn + 3, gb + 0, gn + 0, gn + 3);
             gIdx.push(gb + 1, gb + 2, gn + 1, gb + 2, gn + 2, gn + 1);
-            rIdx.push(gb + 2, gb + 3, gn + 2, gb + 3, gn + 3, gn + 2);
-            rIdx.push(gb + 3, gb + 0, gn + 3, gb + 0, gn + 0, gn + 3);
-            rIdx.push(gb + 1, gb + 2, gn + 1, gb + 2, gn + 2, gn + 1);
           }
         }
       }
@@ -615,11 +846,100 @@
       gGeo.computeVertexNormals();
       appendGeometryTransformed(concreteBucket, gGeo, 0, 0, 0, 0);
 
-      var rGeo = new THREE.BufferGeometry();
-      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
-      rGeo.setIndex(rIdx);
-      rGeo.computeVertexNormals();
-      appendGeometryTransformed(metalBucket, rGeo, 0, 0, 0, 0);
+      // 分段护栏立柱 + 顶部双道圆管扶手（Tube/Cylinder 沿桥跨贴合坡度）
+      var postBox = new THREE.BoxGeometry(0.10, 0.44, 0.10);
+      var lastPostDist = -10;
+      for (var kp = 0; kp < stations.length; kp++) {
+        var stp = stations[kp];
+        var nmp = normals[kp];
+        var gyaw = Math.atan2(nmp.tx, nmp.tz);
+        if (stp.dist - lastPostDist >= 2.6 || kp === 0 || kp === stations.length - 1) {
+          lastPostDist = stp.dist;
+          appendGeometryTransformed(
+            metalBucket, postBox,
+            stp.x + nmp.x * guardOffset * side, stp.y + 0.84, stp.z + nmp.z * guardOffset * side,
+            gyaw
+          );
+        }
+        if (kp < stations.length - 1) {
+          var stNext = stations[kp + 1];
+          var nmNext = normals[kp + 1];
+          var ax = stp.x + nmp.x * guardOffset * side;
+          var az = stp.z + nmp.z * guardOffset * side;
+          var bx = stNext.x + nmNext.x * guardOffset * side;
+          var bz = stNext.z + nmNext.z * guardOffset * side;
+          var segDx = bx - ax, segDy = stNext.y - stp.y, segDz = bz - az;
+          var seg3Len = Math.hypot(segDx, segDy, segDz);
+          if (seg3Len > 0.05) {
+            var segYaw = Math.atan2(segDx, segDz);
+            var pitch = -Math.asin(Geo.clamp(segDy / seg3Len, -0.95, 0.95));
+            var mx = (ax + bx) * 0.5, my = (stp.y + stNext.y) * 0.5, mz = (az + bz) * 0.5;
+
+            var topTube = new THREE.CylinderGeometry(0.055, 0.055, seg3Len + 0.06, 8);
+            topTube.rotateX(Math.PI * 0.5 + pitch);
+            appendGeometryTransformed(metalBucket, topTube, mx, my + 1.03, mz, segYaw);
+
+            var midTube = new THREE.CylinderGeometry(0.036, 0.036, seg3Len + 0.06, 8);
+            midTube.rotateX(Math.PI * 0.5 + pitch);
+            appendGeometryTransformed(metalBucket, midTube, mx, my + 0.82, mz, segYaw);
+          }
+        }
+      }
+    }
+
+    // 桥面伸缩缝钢条（位于桥台/门式墩及主跨中墩接缝处）
+    var expJointSpots = [
+      { seg: sStart, t: 0.0 },
+      { seg: sStart, t: 0.25 },
+      { seg: sStart, t: 0.50 },
+      { seg: sStart, t: 0.75 },
+      { seg: Math.max(0, sEnd - 1), t: 1.0 }
+    ];
+    var expJointGeo = new THREE.BoxGeometry(width - 0.16, 0.035, 0.24);
+    for (var ej = 0; ej < expJointSpots.length; ej++) {
+      var sp = expJointSpots[ej];
+      var pA = pts[sp.seg], pB = pts[sp.seg + 1];
+      if (!pA || !pB) continue;
+      var ex = pA[0] + (pB[0] - pA[0]) * sp.t;
+      var ez = pA[1] + (pB[1] - pA[1]) * sp.t;
+      var ey = Geo.getBridgeDeckY(road, sp.seg, sp.t);
+      var eyaw = Math.atan2(pB[0] - pA[0], pB[1] - pA[1]);
+      appendGeometryTransformed(metalBucket, expJointGeo, ex, ey + 0.025, ez, eyaw);
+    }
+
+    // 桥头堡花岗岩石柱（落于桥梁起讫引道入口护栏外侧，避开地面交汇道路）
+    var pierHeadCap = new THREE.BoxGeometry(1.30, 0.22, 1.30);
+    var pierHeadBall = new THREE.SphereGeometry(0.24, 10, 8);
+    var headIndices = [
+      Math.min(1, stations.length - 1),
+      Math.max(0, stations.length - 2)
+    ];
+    for (var hi = 0; hi < headIndices.length; hi++) {
+      var hst = stations[headIndices[hi]];
+      var hnm = normals[headIndices[hi]];
+      var hyaw = Math.atan2(hnm.tx, hnm.tz);
+      for (var hs = -1; hs <= 1; hs += 2) {
+        var hx = hst.x + hnm.x * (hw + 0.85) * hs;
+        var hz = hst.z + hnm.z * (hw + 0.85) * hs;
+        var clearOther = true;
+        for (var ori = 0; ori < Geo.ROADS.length; ori++) {
+          var ord = Geo.ROADS[ori];
+          if (ord.id === road.id || ord.isBridge) continue;
+          if (Geo.closestOnPolyline(hx, hz, ord.points).dist < ord.width * 0.5 + 0.9) {
+            clearOther = false;
+            break;
+          }
+        }
+        if (!clearOther) continue;
+        var hGround = Geo.getGroundHeight(hx, hz);
+        var hBot = Math.min(hGround - 0.5, hst.y - 1.2);
+        var hTop = hst.y + 1.45;
+        var hHeight = Math.max(1.6, hTop - hBot);
+        var colBox = new THREE.BoxGeometry(1.12, hHeight, 1.12);
+        appendGeometryTransformed(graniteBucket, colBox, hx, hBot + hHeight * 0.5, hz, hyaw);
+        appendGeometryTransformed(graniteBucket, pierHeadCap, hx, hTop + 0.11, hz, hyaw);
+        appendGeometryTransformed(graniteBucket, pierHeadBall, hx, hTop + 0.44, hz, 0);
+      }
     }
 
     for (var ck = 0; ck < stations.length - 1; ck += 2) {
@@ -764,27 +1084,45 @@
       var nx = Math.cos(yaw), nz = -Math.sin(yaw);
 
       var topY = py - 1.45;
-      var capHeight = 1.25;
+      var capHeight = 0.85;
+      var haunchHeight = 0.45;
       var pileCapTopY = isRiverPier ? Geo.RIVER_WATER_Y - 0.45 : groundY - 0.3;
       var pileFootMinY = isRiverPier ? -6.4 : groundY - 3.6;
 
-      var capGeo = new THREE.BoxGeometry(width * 0.84, capHeight, 2.3);
+      // 倒角两阶盖梁墩帽（上宽檐盖梁 + 下收分倒角托座）
+      var capGeo = new THREE.BoxGeometry(width * 0.88, capHeight, 2.55);
       appendGeometryTransformed(concreteBucket, capGeo, px, topY - capHeight * 0.5, pz, yaw);
+      var haunchGeo = new THREE.BoxGeometry(width * 0.76, haunchHeight, 1.92);
+      appendGeometryTransformed(concreteBucket, haunchGeo, px, topY - capHeight - haunchHeight * 0.5, pz, yaw);
 
-      var colTop = topY - capHeight + 0.1;
+      var colTop = topY - capHeight - haunchHeight + 0.12;
       var colH = Math.max(1.0, colTop - pileCapTopY);
       var colOff = hw * 0.52;
       var colCylGeo = new THREE.CylinderGeometry(0.85, 0.95, colH, 12);
+      var skirtCylGeo = isRiverPier ? new THREE.CylinderGeometry(1.36, 1.48, 1.25, 12) : null;
       for (var s = -1; s <= 1; s += 2) {
         var cx = px + nx * colOff * s;
         var cz = pz + nz * colOff * s;
         appendGeometryTransformed(concreteBucket, colCylGeo, cx, pileCapTopY + colH * 0.5, cz, 0);
-        colliders.push(createObbCollider(cx, cz, 1.0, 1.0, 0, pileFootMinY, colTop));
+        if (skirtCylGeo) {
+          // 水位防撞护墩裙（覆盖水位上下防船撞击带）
+          appendGeometryTransformed(concreteBucket, skirtCylGeo, cx, Geo.RIVER_WATER_Y - 0.05, cz, 0);
+        }
+        colliders.push(createObbCollider(cx, cz, 1.05, 1.05, 0, pileFootMinY, colTop));
       }
 
       var baseH = Math.max(1.8, pileCapTopY - pileFootMinY);
       var pileBaseGeo = new THREE.BoxGeometry(width * 0.78, baseH, 4.2);
       appendGeometryTransformed(concreteBucket, pileBaseGeo, px, pileFootMinY + baseH * 0.5, pz, yaw);
+      if (isRiverPier) {
+        var fenderEndGeo = new THREE.CylinderGeometry(1.95, 2.15, baseH, 12);
+        for (var fs = -1; fs <= 1; fs += 2) {
+          appendGeometryTransformed(
+            concreteBucket, fenderEndGeo,
+            px + nx * (width * 0.38) * fs, pileFootMinY + baseH * 0.5, pz + nz * (width * 0.38) * fs, 0
+          );
+        }
+      }
     }
 
     // 主跨 3 座深水桥墩
@@ -1056,19 +1394,19 @@
     var width = 3.4;
     var hw = width * 0.5;
 
-    // 1) 花岗岩多跨拱券桥面梁板
+    // 1) 花岗岩多跨拱券桥面梁板与五跨拱券石弧环（Voussoir rings）
     var deckPos = [], deckUv = [], deckIdx = [];
     for (var j = 0; j < pts.length; j++) {
       var p = pts[j];
       var nm = normals[j];
       var lx = p.x + nm.x * hw, lz = p.z + nm.z * hw;
       var rx = p.x - nm.x * hw, rz = p.z - nm.z * hw;
-      var archSoffit = 0.36 + 0.24 * (1.0 - Math.abs(Math.sin(p.t * Math.PI * spans)));
+      var archSoffit = 0.36 + 0.28 * (1.0 - Math.abs(Math.sin(p.t * Math.PI * spans)));
       var topY = p.y;
       var botY = p.y - archSoffit;
 
       deckPos.push(lx, topY, lz, rx, topY, rz, rx, botY, rz, lx, botY, lz);
-      deckUv.push(0, p.dist / 3.0, 1, p.dist / 3.0, 1, p.dist / 3.0 + 0.3, 0, p.dist / 3.0 + 0.3);
+      deckUv.push(0, p.dist / 2.2, 1, p.dist / 2.2, 1, p.dist / 2.2 + 0.3, 0, p.dist / 2.2 + 0.3);
       if (j < pts.length - 1) {
         var b0 = j * 4, b1 = (j + 1) * 4;
         deckIdx.push(
@@ -1086,51 +1424,92 @@
     dGeo.computeVertexNormals();
     appendGeometryTransformed(bucket, dGeo, 0, 0, 0, 0);
 
-    // 2) 两侧镂雕石栏板（横栏扶手 + 雕花栏板）
-    var railOff = hw - 0.16;
-    for (var side = -1; side <= 1; side += 2) {
-      var rPos = [], rUv = [], rIdx = [];
-      for (var k = 0; k < pts.length; k++) {
-        var pk = pts[k];
-        var nmk = normals[k];
-        var cx = pk.x + nmk.x * railOff * side;
-        var cz = pk.z + nmk.z * railOff * side;
-        var ox = nmk.x * 0.10 * side;
-        var oz = nmk.z * 0.10 * side;
-        rPos.push(
-          cx - ox, pk.y, cz - oz,
-          cx + ox, pk.y, cz + oz,
-          cx + ox, pk.y + 0.66, cz + oz,
-          cx - ox, pk.y + 0.66, cz - oz
-        );
-        rUv.push(0, pk.dist / 2, 1, pk.dist / 2, 1, pk.dist / 2 + 0.5, 0, pk.dist / 2 + 0.5);
-        if (k < pts.length - 1) {
-          var rb = k * 4, rn = (k + 1) * 4;
-          if (side > 0) {
-            rIdx.push(rb + 3, rb + 2, rn + 3, rb + 2, rn + 2, rn + 3);
-            rIdx.push(rb + 0, rb + 3, rn + 0, rb + 3, rn + 3, rn + 0);
-            rIdx.push(rb + 2, rb + 1, rn + 2, rb + 1, rn + 1, rn + 2);
-          } else {
-            rIdx.push(rb + 2, rb + 3, rn + 2, rb + 3, rn + 3, rn + 2);
-            rIdx.push(rb + 3, rb + 0, rn + 3, rb + 0, rn + 0, rn + 3);
-            rIdx.push(rb + 1, rb + 2, rn + 1, rb + 2, rn + 2, rn + 1);
-          }
-        }
+    // 拱券外缘条石券环块（严格外置 hw + 0.09m，避开拱腹底面与桥侧共面重叠，零 Z-fighting）
+    for (var vk = 0; vk < pts.length - 1; vk++) {
+      var pv = pts[vk], pvNext = pts[vk + 1];
+      var nma = normals[vk], nmb = normals[vk + 1];
+      var midX = (pv.x + pvNext.x) * 0.5;
+      var midZ = (pv.z + pvNext.z) * 0.5;
+      var midY = (pv.y + pvNext.y) * 0.5;
+      var nmx = (nma.x + nmb.x) * 0.5;
+      var nmz = (nma.z + nmb.z) * 0.5;
+      var nmLen = Math.hypot(nmx, nmz) || 1;
+      nmx /= nmLen;
+      nmz /= nmLen;
+
+      var segDx = pvNext.x - pv.x, segDz = pvNext.z - pv.z;
+      var segPlanar = Math.max(0.2, Math.hypot(segDx, segDz));
+      var vyaw = Math.atan2(segDx, segDz);
+      var midT = (pv.t + pvNext.t) * 0.5;
+      var soffA = 0.36 + 0.28 * (1.0 - Math.abs(Math.sin(pv.t * Math.PI * spans)));
+      var soffB = 0.36 + 0.28 * (1.0 - Math.abs(Math.sin(pvNext.t * Math.PI * spans)));
+      var midBotY = ((pv.y - soffA) + (pvNext.y - soffB)) * 0.5;
+      var botSlope = Math.atan2((pvNext.y - soffB) - (pv.y - soffA), segPlanar);
+      var archDepth = vk % 2 === 0 ? 0.11 : 0.135;
+      var latCenter = hw + 0.035 + archDepth * 0.5;
+      var vBox = new THREE.BoxGeometry(archDepth, 0.22, Math.min(0.62, segPlanar * 0.84));
+      vBox.rotateX(-botSlope);
+
+      for (var vs = -1; vs <= 1; vs += 2) {
+        var vx = midX + nmx * latCenter * vs;
+        var vz = midZ + nmz * latCenter * vs;
+        appendGeometryTransformed(bucket, vBox, vx, midBotY + 0.145, vz, vyaw);
       }
-      var rGeo = new THREE.BufferGeometry();
-      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
-      rGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
-      rGeo.setIndex(rIdx);
-      rGeo.computeVertexNormals();
-      appendGeometryTransformed(bucket, rGeo, 0, 0, 0, 0);
     }
 
-    // 3) 特色“北阙佛光”带圆孔雕花望柱 + 多跨桥墩（深锚 -2.2m）
-    var shaftGeo = new THREE.BoxGeometry(0.28, 0.72, 0.28);
-    var ringGeo = new THREE.TorusGeometry(0.14, 0.055, 8, 14); // 真实圆孔望柱透雕构件
-    var capGeo = new THREE.SphereGeometry(0.11, 8, 6);
+    // 2) 两侧镂雕石栏板（底枋 + 上扶手 + 雕花望柱间透雕竖棂与圆孔花窗心）
+    var railOff = hw - 0.16;
+    var postStep = 4;
+    var baySillGeo = new THREE.BoxGeometry(0.16, 0.13, 1.0);
+    var bayRailGeo = new THREE.BoxGeometry(0.18, 0.11, 1.0);
+    var bayMullionGeo = new THREE.BoxGeometry(0.08, 0.42, 0.08);
+    var bayMedallionGeo = new THREE.TorusGeometry(0.13, 0.036, 8, 14);
 
-    for (var m = 0; m < pts.length; m += 4) {
+    for (var mBay = 0; mBay < pts.length - postStep; mBay += postStep) {
+      var pA = pts[mBay];
+      var pB = pts[Math.min(mBay + postStep, pts.length - 1)];
+      var nmA = normals[mBay], nmB = normals[Math.min(mBay + postStep, pts.length - 1)];
+      for (var sBay = -1; sBay <= 1; sBay += 2) {
+        var ax = pA.x + nmA.x * railOff * sBay;
+        var az = pA.z + nmA.z * railOff * sBay;
+        var bx = pB.x + nmB.x * railOff * sBay;
+        var bz = pB.z + nmB.z * railOff * sBay;
+        var bdx = bx - ax, bdy = pB.y - pA.y, bdz = bz - az;
+        var bLen = Math.hypot(bdx, bdz);
+        if (bLen < 0.3) continue;
+        var bYaw = Math.atan2(bdx, bdz);
+        var bPitch = -Math.atan2(bdy, bLen);
+        var bmx = (ax + bx) * 0.5, bmy = (pA.y + pB.y) * 0.5, bmz = (az + bz) * 0.5;
+
+        var sillClone = baySillGeo.clone();
+        sillClone.scale(1, 1, Math.max(0.4, bLen - 0.18));
+        sillClone.rotateX(bPitch);
+        appendGeometryTransformed(bucket, sillClone, bmx, bmy + 0.08, bmz, bYaw);
+
+        var topClone = bayRailGeo.clone();
+        topClone.scale(1, 1, Math.max(0.4, bLen - 0.18));
+        topClone.rotateX(bPitch);
+        appendGeometryTransformed(bucket, topClone, bmx, bmy + 0.60, bmz, bYaw);
+
+        // 透雕栏板中央圆环石雕 + 两侧立棂
+        appendGeometryTransformed(bucket, bayMedallionGeo, bmx, bmy + 0.34, bmz, bYaw + Math.PI * 0.5);
+        for (var mSign = -1; mSign <= 1; mSign += 2) {
+          var mxOff = bmx + (bdx / bLen) * (bLen * 0.27) * mSign;
+          var mzOff = bmz + (bdz / bLen) * (bLen * 0.27) * mSign;
+          var myOff = bmy + (bdy * 0.27) * mSign;
+          appendGeometryTransformed(bucket, bayMullionGeo, mxOff, myOff + 0.34, mzOff, bYaw);
+        }
+      }
+    }
+
+    // 3) 特色“北阙佛灯”带圆孔雕花望柱 + 多跨倒角桥墩（深锚 -2.2m）
+    var shaftGeo = new THREE.BoxGeometry(0.28, 0.72, 0.28);
+    var collarGeo = new THREE.BoxGeometry(0.34, 0.08, 0.34);
+    var ringGeo = new THREE.TorusGeometry(0.15, 0.056, 10, 18); // 真实圆孔望柱透雕构件（北阙佛灯）
+    var capGeo = new THREE.SphereGeometry(0.11, 10, 8);
+    capGeo.scale(1, 1.32, 1);
+
+    for (var m = 0; m < pts.length; m += postStep) {
       var pm = pts[m];
       var nmm = normals[m];
       var yaw = Math.atan2(nmm.tx, nmm.tz);
@@ -1139,23 +1518,34 @@
         var wx = pm.x + nmm.x * railOff * s2;
         var wz = pm.z + nmm.z * railOff * s2;
         appendGeometryTransformed(bucket, shaftGeo, wx, pm.y + 0.36, wz, yaw);
-        // 圆孔环朝向与桥向垂直/沿栏布置，清晰可见圆孔穿透细节
-        appendGeometryTransformed(bucket, ringGeo, wx, pm.y + 0.84, wz, yaw + Math.PI * 0.5);
-        appendGeometryTransformed(bucket, capGeo, wx, pm.y + 1.04, wz, 0);
+        appendGeometryTransformed(bucket, collarGeo, wx, pm.y + 0.71, wz, yaw);
+        // 圆孔环朝向与桥向垂直/沿栏布置，清晰可见“北阙佛灯”透雕圆孔
+        appendGeometryTransformed(bucket, ringGeo, wx, pm.y + 0.89, wz, yaw + Math.PI * 0.5);
+        appendGeometryTransformed(bucket, capGeo, wx, pm.y + 1.12, wz, 0);
       }
     }
 
-    // 在各拱跨分墩处设置条石桥墩
+    // 在各拱跨分墩处设置条石桥墩、倒角墩帽与分水尖（严格位于拱腹底面下方，绝不穿插 Z-fighting，深锚 -2.2m）
     for (var sp = 0; sp <= spans; sp++) {
       var pIdx = Math.min(pts.length - 1, Math.round((sp / spans) * samples));
       var ps = pts[pIdx];
       var nms = normals[pIdx];
       var pyaw = Math.atan2(nms.tx, nms.tz);
       var pierBot = -2.2;
-      var pierTop = ps.y - 0.32;
+      var pierTop = ps.y - 0.66;
       var pierH = Math.max(0.8, pierTop - pierBot);
-      var pierGeo = new THREE.BoxGeometry(width + 0.40, pierH, 0.95);
+      var pierGeo = new THREE.BoxGeometry(width + 0.42, pierH, 0.96);
       appendGeometryTransformed(bucket, pierGeo, ps.x, pierBot + pierH * 0.5, ps.z, pyaw);
+      var pierCapGeo = new THREE.BoxGeometry(width + 0.62, 0.18, 1.18);
+      appendGeometryTransformed(bucket, pierCapGeo, ps.x, pierTop - 0.09, ps.z, pyaw);
+      var cutwaterGeo = new THREE.CylinderGeometry(0.46, 0.52, pierH * 0.78, 3);
+      for (var cs = -1; cs <= 1; cs += 2) {
+        appendGeometryTransformed(
+          bucket, cutwaterGeo,
+          ps.x + nms.x * (hw + 0.24) * cs, pierBot + pierH * 0.39, ps.z + nms.z * (hw + 0.24) * cs,
+          pyaw + (cs > 0 ? Math.PI * 0.5 : -Math.PI * 0.5)
+        );
+      }
     }
 
     for (var c = 0; c < pts.length - 1; c += 4) {
@@ -1172,20 +1562,20 @@
       colliders.push(createObbCollider(mx - cnx * railOff, mz - cnz * railOff, 0.24, len * 0.52, cyaw, minY, maxY));
     }
 
-    // 4) 两端约 2.4m 花岗岩落岸引踏板，严密咬合湖岸花岗岩驳岸压顶，消除桥头接缝
+    // 4) 两端约 2.4m 花岗岩落岸引踏板，严密咬合湖岸花岗岩驳岸压顶，消除桥头接缝与重叠
     var apronGeo = new THREE.BoxGeometry(width + 0.24, 0.90, 2.4);
     var pStart = pts[0], nStart = normals[0];
     var sYaw = Math.atan2(nStart.tx, nStart.tz);
     appendGeometryTransformed(
       bucket, apronGeo,
-      pStart.x - nStart.tx * 1.1, pStart.y - 0.45, pStart.z - nStart.tz * 1.1,
+      pStart.x - nStart.tx * 1.24, pStart.y - 0.47, pStart.z - nStart.tz * 1.24,
       sYaw
     );
     var pEnd = pts[pts.length - 1], nEnd = normals[normals.length - 1];
     var eYaw = Math.atan2(nEnd.tx, nEnd.tz);
     appendGeometryTransformed(
       bucket, apronGeo,
-      pEnd.x + nEnd.tx * 1.1, pEnd.y - 0.45, pEnd.z + nEnd.tz * 1.1,
+      pEnd.x + nEnd.tx * 1.24, pEnd.y - 0.47, pEnd.z + nEnd.tz * 1.24,
       eYaw
     );
 
@@ -1197,7 +1587,27 @@
     var railBucket = createMergeBucket(false);
     var rawPts = Geo.YUNHU.nineTurnBridge;
 
-    // 保留九曲桥鲜明曲折转角，仅计算累计里程与高程
+    // 采样桥宽范围内的最大地形及 10m 网格三角面高程，确保湖心岛及两岸草坡绝不穿出九曲桥面
+    function getTerrainDeckClearY(px, pz) {
+      var maxG = Geo.getGroundHeight(px, pz);
+      var offsets = [-1.5, 0, 1.5];
+      for (var ox = 0; ox < offsets.length; ox++) {
+        for (var oz = 0; oz < offsets.length; oz++) {
+          var sx = px + offsets[ox], sz = pz + offsets[oz];
+          var h = Geo.getGroundHeight(sx, sz);
+          if (h > maxG) maxG = h;
+          var gx = Math.floor((sx + 2400) / 10) * 10 - 2400;
+          var gz = Math.floor((sz + 2400) / 10) * 10 - 2400;
+          var fx = (sx - gx) / 10, fz = (sz - gz) / 10;
+          var mh = (Geo.getGroundHeight(gx, gz) * (1 - fx) + Geo.getGroundHeight(gx + 10, gz) * fx) * (1 - fz) +
+                   (Geo.getGroundHeight(gx, gz + 10) * (1 - fx) + Geo.getGroundHeight(gx + 10, gz + 10) * fx) * fz;
+          if (mh > maxG) maxG = mh;
+        }
+      }
+      return maxG;
+    }
+
+    // 保留九曲桥鲜明曲折转角，仅计算累计里程与抬升后防穿模高程
     var pts = [];
     var totalDist = 0;
     for (var i = 0; i < rawPts.length; i++) {
@@ -1208,95 +1618,120 @@
     }
     for (var j = 0; j < pts.length; j++) {
       var u = totalDist > 0 ? pts[j].dist / totalDist : 0;
-      pts[j].y = 1.12 + 0.28 * Math.sin(u * Math.PI);
+      var baseArchY = 1.20 + 0.28 * Math.sin(u * Math.PI);
+      var groundMax = getTerrainDeckClearY(pts[j].x, pts[j].z);
+      pts[j].y = Math.max(baseArchY, groundMax + 0.20);
     }
 
     var width = 2.8;
     var hw = width * 0.5;
     var railOff = hw - 0.14;
 
-    // 按逐段直板 + 转角方墩构建 crisp zigzag 九曲桥
-    var postGeo = new THREE.BoxGeometry(0.16, 0.88, 0.16);
-    var finialGeo = new THREE.SphereGeometry(0.10, 8, 6);
+    // 按逐段坡度桥板 + 转角方墩构建 crisp zigzag 九曲桥
+    var postGeo = new THREE.BoxGeometry(0.17, 0.90, 0.17);
+    var postCollarGeo = new THREE.BoxGeometry(0.22, 0.06, 0.22);
+    var finialGeo = new THREE.SphereGeometry(0.10, 10, 8);
 
     for (var k = 0; k < pts.length - 1; k++) {
       var a = pts[k], b = pts[k + 1];
-      var dx = b.x - a.x, dz = b.z - a.z;
+      var dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y;
       var segLen = Math.hypot(dx, dz);
       if (segLen < 0.2) continue;
+      var seg3Len = Math.hypot(segLen, dy);
       var mx = (a.x + b.x) * 0.5;
       var mz = (a.z + b.z) * 0.5;
       var my = (a.y + b.y) * 0.5;
       var yaw = Math.atan2(dx, dz);
+      var segPitch = -Math.atan2(dy, segLen);
       var nx = Math.cos(yaw), nz = -Math.sin(yaw);
 
-      // 花岗岩曲折桥板（每段略延 0.35m 消除斜角缺口）
-      var slabGeo = new THREE.BoxGeometry(width, 0.44, segLen + 0.36);
+      // 花岗岩曲折桥板（随段坡度俯仰，严密贴合转角高程且避免草坪穿出）
+      var slabGeo = new THREE.BoxGeometry(width, 0.44, seg3Len + 0.36);
+      slabGeo.rotateX(segPitch);
       appendGeometryTransformed(stoneBucket, slabGeo, mx, my - 0.22, mz, yaw);
 
-      // 朱红护栏横梁（上下两道红木扶手 + 细栏杆）
-      var topBarGeo = new THREE.BoxGeometry(0.11, 0.10, segLen + 0.16);
-      var botBarGeo = new THREE.BoxGeometry(0.09, 0.08, segLen + 0.16);
-      var balusterCount = Math.max(2, Math.floor(segLen / 1.1));
-      var balGeo = new THREE.BoxGeometry(0.06, 0.64, 0.06);
+      // 朱红护栏双横梁（上扶手 + 中横梁 + 底槛）与密排立柱
+      var topBarGeo = new THREE.BoxGeometry(0.12, 0.10, seg3Len + 0.16);
+      topBarGeo.rotateX(segPitch);
+      var midBarGeo = new THREE.BoxGeometry(0.085, 0.075, seg3Len + 0.16);
+      midBarGeo.rotateX(segPitch);
+      var botBarGeo = new THREE.BoxGeometry(0.10, 0.08, seg3Len + 0.16);
+      botBarGeo.rotateX(segPitch);
+      var balusterCount = Math.max(3, Math.floor(segLen / 0.55));
+      var balGeo = new THREE.BoxGeometry(0.055, 0.66, 0.055);
 
       for (var side = -1; side <= 1; side += 2) {
         var rcx = mx + nx * railOff * side;
         var rcz = mz + nz * railOff * side;
-        appendGeometryTransformed(railBucket, topBarGeo, rcx, my + 0.76, rcz, yaw);
-        appendGeometryTransformed(railBucket, botBarGeo, rcx, my + 0.16, rcz, yaw);
+        appendGeometryTransformed(railBucket, topBarGeo, rcx, my + 0.78, rcz, yaw);
+        appendGeometryTransformed(railBucket, midBarGeo, rcx, my + 0.44, rcz, yaw);
+        appendGeometryTransformed(railBucket, botBarGeo, rcx, my + 0.12, rcz, yaw);
 
         for (var bi = 1; bi < balusterCount; bi++) {
           var bt = bi / balusterCount - 0.5;
           var bx = rcx + (dx * bt);
+          var by = my + (dy * bt);
           var bz = rcz + (dz * bt);
-          appendGeometryTransformed(railBucket, balGeo, bx, my + 0.44, bz, yaw);
+          appendGeometryTransformed(railBucket, balGeo, bx, by + 0.44, bz, yaw);
         }
 
-        colliders.push(createObbCollider(rcx, rcz, 0.22, segLen * 0.5, yaw, my - 0.3, my + 1.4));
+        colliders.push(createObbCollider(rcx, rcz, 0.22, segLen * 0.5, yaw, Math.min(a.y, b.y) - 0.3, Math.max(a.y, b.y) + 1.4));
       }
     }
 
-    // 曲折转角点柱墩与深锚水下石柱
+    // 曲折转角点折角石墩帽与深锚水下石柱（严格按前后段角平分线朝向）
     for (var m = 0; m < pts.length; m++) {
       var pm = pts[m];
-      var refA = m > 0 ? pts[m - 1] : pts[m];
-      var refB = m < pts.length - 1 ? pts[m + 1] : pts[m];
-      var vyaw = Math.atan2(refB.x - refA.x, refB.z - refA.z);
+      var tx = 0, tz = 0;
+      if (m > 0) {
+        var d1x = pm.x - pts[m - 1].x, d1z = pm.z - pts[m - 1].z;
+        var l1 = Math.hypot(d1x, d1z) || 1;
+        tx += d1x / l1; tz += d1z / l1;
+      }
+      if (m < pts.length - 1) {
+        var d2x = pts[m + 1].x - pm.x, d2z = pts[m + 1].z - pm.z;
+        var l2 = Math.hypot(d2x, d2z) || 1;
+        tx += d2x / l2; tz += d2z / l2;
+      }
+      var tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen; tz /= tLen;
+      var vyaw = Math.atan2(tx, tz);
       var vnx = Math.cos(vyaw), vnz = -Math.sin(vyaw);
 
       var pierBot = -2.2;
       var pierTop = pm.y - 0.38;
       var pierH = Math.max(0.8, pierTop - pierBot);
-      var pierGeo = new THREE.BoxGeometry(width + 0.24, pierH, 0.65);
+      var pierGeo = new THREE.BoxGeometry(width + 0.26, pierH, 0.68);
       appendGeometryTransformed(stoneBucket, pierGeo, pm.x, pierBot + pierH * 0.5, pm.z, vyaw);
+      var capStoneGeo = new THREE.BoxGeometry(width + 0.44, 0.16, 0.90);
+      appendGeometryTransformed(stoneBucket, capStoneGeo, pm.x, pierTop + 0.04, pm.z, vyaw);
 
       for (var s3 = -1; s3 <= 1; s3 += 2) {
         var px = pm.x + vnx * railOff * s3;
         var pz = pm.z + vnz * railOff * s3;
-        appendGeometryTransformed(railBucket, postGeo, px, pm.y + 0.44, pz, vyaw);
-        appendGeometryTransformed(railBucket, finialGeo, px, pm.y + 0.94, pz, 0);
+        appendGeometryTransformed(railBucket, postGeo, px, pm.y + 0.45, pz, vyaw);
+        appendGeometryTransformed(railBucket, postCollarGeo, px, pm.y + 0.87, pz, vyaw);
+        appendGeometryTransformed(railBucket, finialGeo, px, pm.y + 0.99, pz, 0);
       }
     }
 
-    // 两端约 2.4m 花岗岩落岸引踏板，延伸搭接东西岸驳岸石坎，消除东端 0.22m 水缝
-    var ntApronGeo = new THREE.BoxGeometry(width + 0.22, 0.86, 2.4);
-    var ntA0 = pts[0], ntA1 = pts[1];
-    var d0x = ntA0.x - ntA1.x, d0z = ntA0.z - ntA1.z;
-    var l0 = Math.hypot(d0x, d0z) || 1;
-    appendGeometryTransformed(
-      stoneBucket, ntApronGeo,
-      ntA0.x + (d0x / l0) * 1.1, ntA0.y - 0.43, ntA0.z + (d0z / l0) * 1.1,
-      Math.atan2(d0x, d0z)
-    );
-    var ntB0 = pts[pts.length - 2], ntB1 = pts[pts.length - 1];
-    var d1x = ntB1.x - ntB0.x, d1z = ntB1.z - ntB0.z;
-    var l1 = Math.hypot(d1x, d1z) || 1;
-    appendGeometryTransformed(
-      stoneBucket, ntApronGeo,
-      ntB1.x + (d1x / l1) * 1.1, ntB1.y - 0.43, ntB1.z + (d1z / l1) * 1.1,
-      Math.atan2(d1x, d1z)
-    );
+    // 两端桥头花岗岩引步踏阶（3级台阶+深锚底基，严密搭接东西岸驳岸与湖心岛）
+    function addApproachSteps(endPt, adjPt) {
+      var ox = endPt.x - adjPt.x, oz = endPt.z - adjPt.z;
+      var olen = Math.hypot(ox, oz) || 1;
+      var ux = ox / olen, uz = oz / olen;
+      var ayaw = Math.atan2(ux, uz);
+      var stepGeo = new THREE.BoxGeometry(width + 0.22, 0.95, 0.85);
+      for (var st = 0; st < 3; st++) {
+        var dist = 0.45 + st * 0.72;
+        var sx = endPt.x + ux * dist;
+        var sz = endPt.z + uz * dist;
+        var yStep = Math.max(endPt.y - (st + 1) * 0.14, getTerrainDeckClearY(sx, sz) + 0.08);
+        appendGeometryTransformed(stoneBucket, stepGeo, sx, yStep - 0.475, sz, ayaw);
+      }
+    }
+    addApproachSteps(pts[0], pts[1]);
+    addApproachSteps(pts[pts.length - 1], pts[pts.length - 2]);
 
     var stoneMesh = finalizeBucketMesh(THREE, stoneBucket, graniteMat, 'yunhu_nine_turn_stone', true, true);
     var railMesh = finalizeBucketMesh(THREE, railBucket, redRailMat, 'yunhu_nine_turn_red_rails', true, true);
@@ -1307,7 +1742,8 @@
     var yunhuGroup = new THREE.Group();
     yunhuGroup.name = 'yunhu_bridge_group';
 
-    var graniteMat = Textures.getMaterial('granite', { repeatX: 2, repeatY: 2, roughness: 0.72 });
+    var graniteKey = Textures.hasTexture && Textures.hasTexture('granite_block') ? 'granite_block' : 'granite';
+    var graniteMat = Textures.getMaterial(graniteKey, { repeatX: 2, repeatY: 2, roughness: 0.78 });
     var redRailMat = new THREE.MeshStandardMaterial({ color: 0x9e241d, roughness: 0.52, metalness: 0.08 });
 
     var northBridgeMesh = buildYunhuNorthBridge(THREE, Geo, graniteMat, colliders);
@@ -1327,9 +1763,13 @@
   // ---------------------------------------------------------------------------
   // 5. 沿江老码头旧址广场（锚定 (+55, -295)，纵深 d ≈ 0..26m 适配真实 27.8m 岸距）
   // ---------------------------------------------------------------------------
-  function buildOldWharfPlaza(THREE, Geo, Textures, graniteBucket, historicBucket, colliders, nightEmitters) {
+  function buildOldWharfPlaza(THREE, Geo, Textures, graniteMat, historicMat, metalMat, colliders, nightEmitters, context) {
     var group = new THREE.Group();
     group.name = 'yanjiang_old_wharf_plaza';
+
+    var graniteBucket = createMergeBucket(true);
+    var historicBucket = createMergeBucket(true);
+    var metalBucket = createMergeBucket(false);
 
     var anchor = [55, -295];
     var res = Geo.closestOnPolyline(anchor[0], anchor[1], Geo.RIVER_EAST_BANK);
@@ -1372,7 +1812,7 @@
     var plazaBox = new THREE.BoxGeometry(16, 1.8, 10.5);
     appendGeometryTransformed(historicBucket, plazaBox, pMid[0], plazaTopY - 0.9, pMid[1], yaw);
 
-    // 2) "棉湖老码头" 纪念石牌坊 (d = 4.2m)
+    // 2) "棉湖老码头" 纪念石牌坊 (d = 4.2m) —— 带阶梯鼓形柱础、雕花石雀替与脊饰屋檐
     var archD = 4.2;
     var colOffsets = [-4.4, -2.3, 2.3, 4.4];
 
@@ -1380,17 +1820,38 @@
       var isInner = Math.abs(colOffsets[c]) < 2.8;
       var colH = isInner ? 5.2 : 4.2;
       var wPos = posAt(archD, colOffsets[c]);
+      // 柱身
       appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.50, colH, 0.50), wPos[0], plazaTopY + colH * 0.5, wPos[1], yaw);
-      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.78, 0.52, 0.78), wPos[0], plazaTopY + 0.26, wPos[1], yaw);
+      // 两阶石柱础（下大方座 + 上收分抱鼓石础）
+      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.86, 0.24, 0.86), wPos[0], plazaTopY + 0.12, wPos[1], yaw);
+      appendGeometryTransformed(graniteBucket, new THREE.CylinderGeometry(0.36, 0.44, 0.34, 8), wPos[0], plazaTopY + 0.41, wPos[1], yaw);
+      // 柱头斗盘
+      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.68, 0.16, 0.68), wPos[0], plazaTopY + colH - 0.08, wPos[1], yaw);
       colliders.push(createObbCollider(wPos[0], wPos[1], 0.45, 0.45, yaw, plazaTopY, plazaTopY + colH));
     }
 
+    // 梁枋与石雕雀替托座
     var archCenter = posAt(archD, 0);
-    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(9.8, 0.75, 0.56), archCenter[0], plazaTopY + 4.15, archCenter[1], yaw);
-    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(5.8, 0.42, 1.45), archCenter[0], plazaTopY + 5.45, archCenter[1], yaw);
+    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(9.8, 0.72, 0.56), archCenter[0], plazaTopY + 4.12, archCenter[1], yaw);
+    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(4.6, 0.42, 0.48), archCenter[0], plazaTopY + 3.55, archCenter[1], yaw);
+    var corbelGeo = new THREE.BoxGeometry(0.46, 0.38, 0.36);
+    var corbelOffsets = [-4.05, -2.65, -1.92, 1.92, 2.65, 4.05];
+    for (var cb = 0; cb < corbelOffsets.length; cb++) {
+      var cbPos = posAt(archD, corbelOffsets[cb]);
+      var cbY = Math.abs(corbelOffsets[cb]) < 2.2 ? plazaTopY + 3.52 : plazaTopY + 3.60;
+      appendGeometryTransformed(graniteBucket, corbelGeo, cbPos[0], cbY, cbPos[1], yaw);
+    }
+
+    // 主跨及边跨牌坊石檐与正脊饰
+    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(6.0, 0.34, 1.52), archCenter[0], plazaTopY + 5.40, archCenter[1], yaw);
+    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(5.6, 0.24, 0.92), archCenter[0], plazaTopY + 5.66, archCenter[1], yaw);
+    appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(5.8, 0.20, 0.30), archCenter[0], plazaTopY + 5.86, archCenter[1], yaw);
     for (var side = -1; side <= 1; side += 2) {
-      var wingPos = posAt(archD, side * 3.5);
-      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(3.0, 0.32, 1.2), wingPos[0], plazaTopY + 4.45, wingPos[1], yaw);
+      var wingPos = posAt(archD, side * 3.45);
+      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(3.1, 0.28, 1.24), wingPos[0], plazaTopY + 4.44, wingPos[1], yaw);
+      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(2.8, 0.18, 0.72), wingPos[0], plazaTopY + 4.65, wingPos[1], yaw);
+      var ridgeFinPos = posAt(archD, side * 2.85);
+      appendGeometryTransformed(graniteBucket, new THREE.SphereGeometry(0.14, 8, 6), ridgeFinPos[0], plazaTopY + 6.02, ridgeFinPos[1], 0);
     }
 
     var plaqueMat = Textures.createSignMaterial('棉湖老码头', 'stone_carved');
@@ -1414,14 +1875,35 @@
     group.add(steleBody);
     colliders.push(createObbCollider(stelePos[0], stelePos[1], 1.2, 0.8, yaw + Math.PI * 0.5, plazaTopY, plazaTopY + 3.0));
 
-    // 4) 广场两侧防坠矮墙与系船石桩 (d = 5 .. 10.5m)
+    // 系船石桩（蘑菇头石桩 + 铸铁系船环）辅助函数
+    var bolShaftGeo = new THREE.CylinderGeometry(0.18, 0.23, 0.56, 12);
+    var bolCapGeo = new THREE.SphereGeometry(0.22, 10, 8);
+    bolCapGeo.scale(1, 0.55, 1);
+    var bolBaseGeo = new THREE.BoxGeometry(0.56, 0.14, 0.56);
+    var ironRingGeo = new THREE.TorusGeometry(0.13, 0.032, 8, 14);
+    ironRingGeo.rotateX(-0.22);
+    var ironLugGeo = new THREE.BoxGeometry(0.10, 0.10, 0.12);
+
+    function addMooringBollard(bx, by, bz) {
+      appendGeometryTransformed(graniteBucket, bolBaseGeo, bx, by + 0.07, bz, yaw);
+      appendGeometryTransformed(graniteBucket, bolShaftGeo, bx, by + 0.42, bz, 0);
+      appendGeometryTransformed(graniteBucket, bolCapGeo, bx, by + 0.70, bz, 0);
+      // 面向河道的系船铁环与铁耳
+      var ringX = bx + ux * 0.21;
+      var ringZ = bz + uz * 0.21;
+      appendGeometryTransformed(metalBucket, ironLugGeo, ringX, by + 0.48, ringZ, yaw);
+      appendGeometryTransformed(metalBucket, ironRingGeo, bx + ux * 0.26, by + 0.40, bz + uz * 0.26, yaw);
+    }
+
+    // 4) 广场两侧防坠压顶矮墙与上广场系船石桩 (d = 5 .. 10.5m)
     for (var bSide = -1; bSide <= 1; bSide += 2) {
       var railPos = posAt(7.8, bSide * 7.6);
       appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.42, 0.80, 5.4), railPos[0], plazaTopY + 0.40, railPos[1], yaw);
+      appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.54, 0.14, 5.5), railPos[0], plazaTopY + 0.84, railPos[1], yaw);
       colliders.push(createObbCollider(railPos[0], railPos[1], 0.3, 2.7, yaw, plazaTopY - 0.2, plazaTopY + 1.2));
 
       var bolPos = posAt(9.2, bSide * 6.0);
-      appendGeometryTransformed(graniteBucket, new THREE.CylinderGeometry(0.20, 0.24, 0.68, 10), bolPos[0], plazaTopY + 0.34, bolPos[1], 0);
+      addMooringBollard(bolPos[0], plazaTopY, bolPos[1]);
     }
 
     // 5) 亲水下行花岗岩码头石梯 (d = 10.5 .. bankDist + 0.5 ≈ 20.6m, y = plazaTopY -> -0.35m)
@@ -1438,10 +1920,50 @@
       appendGeometryTransformed(graniteBucket, stGeo, dsp[0], dsy - blockH * 0.5, dsp[1], yaw);
     }
 
-    // 6) 水际下码头石墩平台 (d = stepEnd .. stepEnd + 4.8 <= 26m，贴岸水际而不跨越河道)
+    // 石梯两侧阶梯式挡墙与花岗岩压顶、上下端望柱球头
+    var cheekSpan = stepEnd - stepStart;
+    var cheekPitch = Math.atan2(plazaTopY - (-0.35), cheekSpan);
+    var cheekDiagLen = Math.hypot(cheekSpan, plazaTopY - (-0.35));
+    var cheekPostGeo = new THREE.BoxGeometry(0.56, 1.05, 0.56);
+    var cheekCapGeo = new THREE.BoxGeometry(0.66, 0.14, 0.66);
+    var cheekBallGeo = new THREE.SphereGeometry(0.16, 10, 8);
+    for (var cSide = -1; cSide <= 1; cSide += 2) {
+      var latC = cSide * 5.22;
+      // 阶梯挡墙墙体（每2级一阶）
+      for (var cw = 0; cw < downSteps; cw += 2) {
+        var cwd = stepStart + (cw + 1.0) * downStepD;
+        var cwy = plazaTopY - ((cw + 1.2) / downSteps) * (plazaTopY - (-0.35)) + 0.55;
+        var cwp = posAt(cwd, latC);
+        var cwH = Math.max(2.2, cwy - (-3.0));
+        appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(0.46, cwH, downStepD * 2.15), cwp[0], cwy - cwH * 0.5, cwp[1], yaw);
+      }
+      // 斜坡连续花岗岩压顶石条
+      var copeMid = posAt((stepStart + stepEnd) * 0.5, latC);
+      var copeMidY = (plazaTopY + (-0.35)) * 0.5 + 0.64;
+      var copeGeo = new THREE.BoxGeometry(0.58, 0.16, cheekDiagLen + 0.45);
+      copeGeo.rotateX(cheekPitch);
+      appendGeometryTransformed(graniteBucket, copeGeo, copeMid[0], copeMidY, copeMid[1], yaw);
+
+      // 石梯顶部与底部望柱球头
+      var topPostP = posAt(stepStart, latC);
+      appendGeometryTransformed(graniteBucket, cheekPostGeo, topPostP[0], plazaTopY + 0.42, topPostP[1], yaw);
+      appendGeometryTransformed(graniteBucket, cheekCapGeo, topPostP[0], plazaTopY + 1.00, topPostP[1], yaw);
+      appendGeometryTransformed(graniteBucket, cheekBallGeo, topPostP[0], plazaTopY + 1.20, topPostP[1], 0);
+
+      var botPostP = posAt(stepEnd, latC);
+      appendGeometryTransformed(graniteBucket, cheekPostGeo, botPostP[0], -0.35 + 0.42, botPostP[1], yaw);
+      appendGeometryTransformed(graniteBucket, cheekCapGeo, botPostP[0], -0.35 + 1.00, botPostP[1], yaw);
+      appendGeometryTransformed(graniteBucket, cheekBallGeo, botPostP[0], -0.35 + 1.20, botPostP[1], 0);
+    }
+
+    // 6) 水际下码头石墩平台 (d = stepEnd .. stepEnd + 4.8 <= 26m，贴岸水际而不跨越河道) + 水际系船桩
     var lowerD = stepEnd + 2.4;
     var lowerPos = posAt(lowerD, 0);
     appendGeometryTransformed(graniteBucket, new THREE.BoxGeometry(11.4, 3.45, 4.8), lowerPos[0], -0.35 - 1.725, lowerPos[1], yaw);
+    for (var lSide = -1; lSide <= 1; lSide += 2) {
+      var lowBolP = posAt(lowerD + 1.4, lSide * 4.5);
+      addMooringBollard(lowBolP[0], -0.35, lowBolP[1]);
+    }
 
     // 合并两盏牌坊红灯笼为单个 Mesh
     var lanternBucket = createMergeBucket(false);
@@ -1451,6 +1973,13 @@
       var lntPos = posAt(archD + 0.34, ls * 1.9);
       appendGeometryTransformed(lanternBucket, lSphere, lntPos[0], plazaTopY + 3.55, lntPos[1], 0);
     }
+
+    var wGraniteMesh = finalizeBucketMesh(THREE, graniteBucket, graniteMat, 'wharf_granite_masonry', true, true);
+    if (wGraniteMesh) group.add(wGraniteMesh);
+    var wHistoricMesh = finalizeBucketMesh(THREE, historicBucket, historicMat, 'wharf_plaza_paving', false, true);
+    if (wHistoricMesh) group.add(wHistoricMesh);
+    var wMetalMesh = finalizeBucketMesh(THREE, metalBucket, metalMat, 'wharf_mooring_iron', true, false);
+    if (wMetalMesh) group.add(wMetalMesh);
     var lanternMesh = finalizeBucketMesh(THREE, lanternBucket, lanternMat, 'wharf_lanterns', false, false);
     if (lanternMesh) group.add(lanternMesh);
 
@@ -1458,6 +1987,10 @@
     postLight.position.set(archCenter[0], plazaTopY + 4.0, archCenter[1]);
     group.add(postLight);
     nightEmitters.lights.push(postLight);
+
+    if (context && context.landmarkers) {
+      context.landmarkers.old_wharf = group;
+    }
 
     return group;
   }
@@ -1511,10 +2044,32 @@
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
     });
+    var graniteKey = Textures.hasTexture && Textures.hasTexture('granite_block') ? 'granite_block' : 'granite';
     var graniteMat = Textures.getMaterial('granite', {
       repeatX: 2,
       repeatY: 2,
       roughness: 0.78
+    });
+    var graniteBlockMat = Textures.getMaterial(graniteKey, {
+      repeatX: 2,
+      repeatY: 2,
+      roughness: 0.78
+    });
+    var sidewalkMat = Textures.getMaterial(graniteKey, {
+      repeatX: 1,
+      repeatY: 1,
+      roughness: 0.80,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    var curbMat = Textures.getMaterial('granite', {
+      repeatX: 1,
+      repeatY: 1,
+      roughness: 0.76,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
     var concreteMat = Textures.getMaterial('granite', {
       color: 0xc8c5bc,
@@ -1536,12 +2091,14 @@
       duskIntensity: 2.6
     });
 
-    // 合并几何桶（控制总 Draw Calls <= 25）
+    // 合并几何桶（控制总 Draw Calls <= 28）
     var asphaltRoadBucket = createMergeBucket(true);
     var historicBucket = createMergeBucket(true);
     var asphaltPlainBucket = createMergeBucket(true);
     var oldAlleyBucket = createMergeBucket(true);
     var graniteBucket = createMergeBucket(true);
+    var sidewalkBucket = createMergeBucket(true);
+    var curbBucket = createMergeBucket(true);
     var turfBucket = createMergeBucket(false);
     var concreteBucket = createMergeBucket(true);
     var metalBucket = createMergeBucket(false);
@@ -1563,10 +2120,13 @@
     // 3. 交叉口圆盘垫片与斑马线
     var crosswalkMesh = buildIntersectionPadsAndCrosswalks(THREE, Geo, historicBucket, asphaltPlainBucket);
 
+    // 3B. 主城区花岗岩人行道与路缘石/排水明沟带
+    buildUrbanSidewalksAndCurbs(THREE, Geo, sidewalkBucket, curbBucket);
+
     // 4. 棉湖大道 / 京棉公路中央绿化隔离带
     buildMedians(THREE, Geo, graniteBucket, turfBucket, colliders);
 
-    // 5. 跨江公路大桥 & 全网 8 座跨溪桥
+    // 5. 跨江公路大桥 & 全网 8 座跨溪桥（将棉湖大桥独立成组并注册至 context.landmarkers.mianhu_bridge）
     var bridgeLightGroup = new THREE.Group();
     bridgeLightGroup.name = 'bridge_point_lights';
     for (var b = 0; b < Geo.ROADS.length; b++) {
@@ -1574,9 +2134,34 @@
       if (!bRoad.isBridge || bRoad.isFootbridge) continue;
       if (bRoad.isCreekBridge) {
         buildCreekBridge(THREE, Geo, bRoad, asphaltRoadBucket, graniteBucket, metalBucket, colliders);
+      } else if (bRoad.id === 'mianhu_bridge') {
+        var mbGroup = new THREE.Group();
+        mbGroup.name = 'mianhu_bridge';
+        var mbDeck = createMergeBucket(true);
+        var mbConcrete = createMergeBucket(true);
+        var mbGranite = createMergeBucket(true);
+        var mbMetal = createMergeBucket(false);
+        var mbBulb = createMergeBucket(false);
+        var mbLights = buildHighwayBridge(THREE, Geo, bRoad, mbDeck, mbConcrete, mbGranite, mbMetal, mbBulb, colliders, nightEmitters);
+        mbGroup.add(mbLights);
+        var mbParts = [
+          { b: mbDeck, mat: asphaltLanedMat, n: 'mianhu_bridge_deck', c: false, r: true },
+          { b: mbConcrete, mat: concreteMat, n: 'mianhu_bridge_concrete', c: true, r: true },
+          { b: mbGranite, mat: graniteBlockMat, n: 'mianhu_bridge_granite_piers', c: true, r: true },
+          { b: mbMetal, mat: railMetalMat, n: 'mianhu_bridge_metal_rails', c: true, r: false },
+          { b: mbBulb, mat: lampBulbMat, n: 'mianhu_bridge_lamp_bulbs', c: false, r: false }
+        ];
+        for (var mp = 0; mp < mbParts.length; mp++) {
+          var pm = finalizeBucketMesh(THREE, mbParts[mp].b, mbParts[mp].mat, mbParts[mp].n, mbParts[mp].c, mbParts[mp].r);
+          if (pm) mbGroup.add(pm);
+        }
+        group.add(mbGroup);
+        if (context && context.landmarkers) {
+          context.landmarkers.mianhu_bridge = mbGroup;
+        }
       } else {
         bridgeLightGroup.add(
-          buildHighwayBridge(THREE, Geo, bRoad, asphaltRoadBucket, concreteBucket, metalBucket, bulbBucket, colliders, nightEmitters)
+          buildHighwayBridge(THREE, Geo, bRoad, asphaltRoadBucket, concreteBucket, graniteBucket, metalBucket, bulbBucket, colliders, nightEmitters)
         );
       }
     }
@@ -1585,8 +2170,8 @@
     // 6. 云湖两座真实古桥（S 型云湖古桥 + 九曲桥）
     group.add(buildYunhuBridges(THREE, Geo, Textures, colliders, context));
 
-    // 7. 沿江老码头旧址广场 (+55, -295)
-    group.add(buildOldWharfPlaza(THREE, Geo, Textures, graniteBucket, historicBucket, colliders, nightEmitters));
+    // 7. 沿江老码头旧址广场 (+55, -295)（注册至 context.landmarkers.old_wharf）
+    group.add(buildOldWharfPlaza(THREE, Geo, Textures, graniteBlockMat, stoneRoadMat, railMetalMat, colliders, nightEmitters, context));
 
     // 装配全部合并后的高效 Mesh
     var meshDefs = [
@@ -1594,6 +2179,8 @@
       { bucket: historicBucket, mat: stoneRoadMat, name: 'road_network_historic', cast: false, recv: true },
       { bucket: asphaltPlainBucket, mat: asphaltPlainMat, name: 'osm_minor_paved_and_pads', cast: false, recv: true },
       { bucket: oldAlleyBucket, mat: oldAlleyMat, name: 'osm_minor_old_alleys', cast: false, recv: true },
+      { bucket: sidewalkBucket, mat: sidewalkMat, name: 'urban_core_sidewalks', cast: false, recv: true },
+      { bucket: curbBucket, mat: curbMat, name: 'urban_core_curbs', cast: false, recv: true },
       { bucket: graniteBucket, mat: graniteMat, name: 'bridge_median_wharf_granite', cast: true, recv: true },
       { bucket: turfBucket, mat: grassMat, name: 'median_turf', cast: false, recv: true },
       { bucket: concreteBucket, mat: concreteMat, name: 'highway_bridges_concrete', cast: true, recv: true },
